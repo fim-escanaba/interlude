@@ -24,7 +24,14 @@ pub fn run() {
     }
     tracing::info!(version = env!("CARGO_PKG_VERSION"), data_dir = %config.data_dir.display(), "starting");
 
+    // At logon the HKLM Run entry starts the app with --minimized: tray only.
+    let minimized = std::env::args().skip(1).any(|arg| arg == "--minimized");
+
     let app = tauri::Builder::default()
+        // Must be the first plugin. A second launch exits and shows this one's window.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            shell::window::show_main(app);
+        }))
         .invoke_handler(tauri::generate_handler![
             ipc::commands::app_info,
             ipc::commands::get_status,
@@ -32,9 +39,14 @@ pub fn run() {
         .setup(move |app| {
             let pool = tauri::async_runtime::block_on(storage::db::connect(&config.database_path()))?;
             app.manage(AppState::new(config, pool));
-            shell::window::show_main(app.handle());
+            shell::tray::create(app.handle())?;
+            // The window starts hidden (tauri.conf.json), so --minimized never flashes it.
+            if !minimized {
+                shell::window::show_main(app.handle());
+            }
             Ok(())
         })
+        .on_window_event(shell::lifecycle::on_window_event)
         .on_page_load(|webview, payload| {
             if payload.event() == PageLoadEvent::Finished {
                 events::emit(webview.app_handle(), &Hello::new());
@@ -43,7 +55,7 @@ pub fn run() {
         .build(tauri::generate_context!());
 
     match app {
-        Ok(app) => app.run(|_, _| {}),
+        Ok(app) => app.run(shell::lifecycle::on_run_event),
         Err(err) => {
             tracing::error!(%err, "couldn't start");
             std::process::exit(1);
