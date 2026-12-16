@@ -1,0 +1,7 @@
+# sqlx checksums migration files and refuses to start if an applied migration
+# changes, so their line endings must not depend on the checkout's settings.
+app/migrations/*.sql text eol=lf
+
+# Binary assets
+*.ico binary
+*.png binary
