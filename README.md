@@ -33,8 +33,10 @@ Everything lives in `data\` inside the install folder. Setup gives every user (B
 | File | What |
 | --- | --- |
 | `interlude.db` | SQLite database (WAL mode): settings, and later the ad library, schedule and play log |
-| `ads\` | the ad library's audio files |
+| `ads\` | the ad library's audio files, named `<uuid>.<ext>` |
 | `interlude.log` | log; at 1 MiB it moves to `interlude.log.1` and a new one starts |
+
+Ads are measured once when added (EBU R128 integrated loudness and true peak) and normalized to the loudness target, at most ±12 dB, then never louder than −1 dBTP. Preview in the Ads page plays through the webview from the `ads` folder only (the asset protocol is scoped to it at startup), on this computer's default speakers.
 
 `INTERLUDE_DATA_DIR` overrides the folder. Debug builds use `app\data\`. `RUST_LOG` sets the log level (default `info`).
 
@@ -86,9 +88,14 @@ The frontend talks to the backend only through these. Commands are in `app/src/i
 | command | `app_info` | → `{ name, version, dataDir }` | sidebar footer shows the version |
 | command | `status_get` | → `Status` | the snapshot `useStatus()` starts from |
 | command | `audio_get` | → `AudioSettings` | `{ device, adTrimDb, targetLufs }`; `device: null` is the system default |
-| command | `audio_set` | `{ settings }` → `AudioSettings` | validates, saves, switches the output device |
+| command | `audio_set` | `{ settings }` → `AudioSettings` | validates, saves, switches the output device; a new `targetLufs` recomputes every ad's gain |
 | command | `audio_devices` | → `string[]` | output devices by friendly name |
 | command | `audio_test_tone` | → `null` | 1 s, 1 kHz, −20 dBFS on the output device |
+| command | `ads_list` | → `Ad[]` | newest first; each has `appliedGainDb` and `filePath` |
+| command | `ads_add` | `{ paths }` → `ImportResult[]` | measures, copies to `data\ads\<uuid>.<ext>`; one result per file |
+| command | `ads_update` | `{ id, title?, enabled? }` → `Ad` | rename, enable/disable |
+| command | `ads_remove` | `{ id }` → `null` | stops it if playing, deletes the row and file |
+| event | `ads_progress` | `{ current, total, fileName }` | before each file of an `ads_add` is measured |
 | event | `status` | `Status` | sent on every change; playback progress at most once a second |
 | event | `hello` | `{ name, version }` | sent when a page finishes loading |
 

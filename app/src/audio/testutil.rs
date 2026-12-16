@@ -25,3 +25,14 @@ pub fn write_wav(path: &Path, sample_rate: u32, channels: u16, samples: &[f32]) 
     std::fs::File::create(path).unwrap().write_all(&bytes).unwrap();
 }
 
+
+/// A sine wave at `amplitude` (linear), the same on every channel.
+pub fn sine(sample_rate: u32, channels: u16, hz: f32, amplitude: f32, seconds: f32) -> Vec<f32> {
+    let frames = (sample_rate as f32 * seconds) as usize;
+    (0..frames)
+        .flat_map(|i| {
+            let v = amplitude * (2.0 * std::f32::consts::PI * hz * i as f32 / sample_rate as f32).sin();
+            std::iter::repeat_n(v, channels as usize)
+        })
+        .collect()
+}

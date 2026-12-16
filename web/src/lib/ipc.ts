@@ -3,7 +3,7 @@
  * Tauri events (`listen`) for live state. Every command and event the backend
  * has is listed here, matching app/src/ipc/ and the README's table.
  */
-import { invoke } from '@tauri-apps/api/core'
+import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useEffect, useState } from 'react'
 
@@ -41,6 +41,44 @@ export interface AudioSettings {
   targetLufs: number
 }
 
+export interface Ad {
+  id: number
+  title: string
+  originalFilename: string
+  storedName: string
+  durationMs: number
+  loudnessLufs: number
+  truePeakDbtp: number
+  /** Loudness normalization to the target. */
+  gainDb: number
+  /** What it plays at: gainDb plus the ad trim, limited by its true peak. */
+  appliedGainDb: number
+  enabled: boolean
+  createdAt: string
+  filePath: string
+}
+
+export interface ImportResult {
+  path: string
+  fileName: string
+  ad: Ad | null
+  error: string | null
+}
+
+export interface ImportProgress {
+  current: number
+  total: number
+  fileName: string
+}
+
+/** File types the ad library takes. */
+export const AD_EXTENSIONS = ['mp3', 'wav', 'flac', 'ogg']
+
+/** A URL the webview can play an ad's file from (preview). */
+export function adSrc(ad: Ad): string {
+  return convertFileSrc(ad.filePath)
+}
+
 export interface Hello {
   name: string
   version: string
@@ -54,12 +92,17 @@ interface Commands {
   audio_set: [{ settings: AudioSettings }, AudioSettings]
   audio_devices: [Record<string, never>, string[]]
   audio_test_tone: [Record<string, never>, null]
+  ads_list: [Record<string, never>, Ad[]]
+  ads_add: [{ paths: string[] }, ImportResult[]]
+  ads_update: [{ id: number; title?: string; enabled?: boolean }, Ad]
+  ads_remove: [{ id: number }, null]
 }
 
 /** Events: name → payload. */
 interface Events {
   hello: Hello
   status: Status
+  ads_progress: ImportProgress
 }
 
 /** Calls a backend command. Rejects with the command's error message. */

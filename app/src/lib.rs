@@ -2,6 +2,7 @@
 //! about Tauri (`core`, `storage`, `audio`, and later `scheduler`, `ducking`,
 //! `xair`); `ipc` and `shell` connect them to the window.
 
+pub mod ads;
 pub mod audio;
 pub mod core;
 pub mod ipc;
@@ -35,6 +36,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             shell::window::show_main(app);
         }))
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             ipc::commands::app::app_info,
             ipc::commands::app::status_get,
@@ -42,6 +44,10 @@ pub fn run() {
             ipc::commands::audio::audio_set,
             ipc::commands::audio::audio_devices,
             ipc::commands::audio::audio_test_tone,
+            ipc::commands::ads::ads_list,
+            ipc::commands::ads::ads_add,
+            ipc::commands::ads::ads_update,
+            ipc::commands::ads::ads_remove,
         ])
         .setup(move |app| {
             let (pool, audio) = tauri::async_runtime::block_on(async {
@@ -49,6 +55,9 @@ pub fn run() {
                 let audio: AudioSettings = storage::settings::get(&pool).await?;
                 anyhow::Ok((pool, audio))
             })?;
+            // The webview may load ad files (preview) from the ads folder and
+            // nowhere else; tauri.conf.json's asset protocol scope is empty.
+            app.asset_protocol_scope().allow_directory(config.ads_dir(), false)?;
             let engine = Engine::start(audio.device);
             app.manage(AppState::new(config, pool, engine));
             ipc::status::spawn_hub(app.handle().clone());

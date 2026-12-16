@@ -1,5 +1,6 @@
 use tauri::State;
 
+use crate::ads;
 use crate::audio::devices;
 use crate::audio::settings::AudioSettings;
 use crate::core::state::AppState;
@@ -20,6 +21,9 @@ pub async fn audio_set(state: State<'_, AppState>, settings: AudioSettings) -> C
     settings::put(&state.pool, &settings).await?;
     if previous.device != settings.device {
         state.engine.set_device(settings.device.clone());
+    }
+    if previous.target_lufs != settings.target_lufs {
+        ads::recompute_gains(&state.pool, settings.target_lufs).await?;
     }
     Ok(settings)
 }

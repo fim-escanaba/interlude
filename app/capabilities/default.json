@@ -1,7 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window's frontend may call. App commands (src/ipc/commands.rs) are always allowed.",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "description": "What the main window's frontend may call. App commands (src/ipc/commands/) are always allowed.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "dialog:allow-save"
+  ]
 }
