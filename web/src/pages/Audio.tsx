@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AudioWaveform, RefreshCw, Save } from 'lucide-react'
 import { toast } from 'sonner'
 import { DeviceWarning } from '@/components/DeviceWarning'
+import { DuckingSection } from '@/components/DuckingSection'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -154,6 +155,8 @@ export function Audio() {
           </Button>
         )}
       </div>
+
+      <DuckingSection breakPlaying={status !== undefined && status.schedule.phase !== 'idle'} />
     </div>
   )
 }

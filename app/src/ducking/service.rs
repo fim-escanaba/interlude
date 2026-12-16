@@ -346,3 +346,56 @@ impl Ducker for Ducking {
         *lock(&self.inner.ramp)
     }
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::ducking::system::{AudioSession, AudioSystem};
+    use crate::storage::db::test_pool;
+
+    /// The whole test path on real Windows audio, against this test process's
+    /// own silent audio session: rows written, volume ducked, restored, rows gone.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs Windows audio devices"]
+    async fn test_ducks_its_own_session_end_to_end() {
+        use rodio::{DeviceSinkBuilder, Player, Source};
+
+        let device = crate::audio::devices::default_output_device().expect("an output device");
+        let sink = DeviceSinkBuilder::from_device(device).unwrap().open_sink_or_fallback().unwrap();
+        let player = Player::connect_new(sink.mixer());
+        player.append(rodio::source::SineWave::new(440.0).amplify(0.0));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        let me = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        let (_tmp, pool) = test_pool().await;
+        let settings = DuckingSettings { targets: vec![me.clone()], ramp_down_ms: 200, ramp_up_ms: 200, ..Default::default() };
+        let ducking = Ducking::start(pool.clone(), settings, crate::ducking::system);
+
+        let volume = || {
+            let pid = std::process::id();
+            std::thread::spawn(move || {
+                let mut audio = crate::ducking::system().unwrap();
+                audio.sessions().unwrap().into_iter().find(|s| s.info().pid == pid).unwrap().volume().unwrap()
+            })
+            .join()
+            .unwrap()
+        };
+        let before = volume();
+        let testing = tokio::spawn({
+            let ducking = ducking.clone();
+            async move { ducking.test().await }
+        });
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let during = volume();
+        assert!((during - before * ramp::db_to_linear(-15.0)).abs() < 1e-3, "{before} → {during}");
+        assert_eq!(store::list(&pool).await.unwrap().len(), 1);
+        assert_eq!(ducking.status().borrow().state, super::super::DuckState::Ducked);
+
+        testing.await.unwrap().unwrap();
+        assert!((volume() - before).abs() < 1e-6);
+        assert!(store::list(&pool).await.unwrap().is_empty());
+        drop(player);
+    }
+}

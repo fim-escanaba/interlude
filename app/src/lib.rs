@@ -64,6 +64,10 @@ pub fn run() {
             ipc::commands::schedule::schedule_set,
             ipc::commands::plays::plays_list,
             ipc::commands::plays::plays_export_csv,
+            ipc::commands::ducking::ducking_get,
+            ipc::commands::ducking::ducking_set,
+            ipc::commands::ducking::ducking_sessions,
+            ipc::commands::ducking::ducking_test,
         ])
         .setup(move |app| {
             let (pool, audio, schedule, enabled_ads, ducking) = tauri::async_runtime::block_on(async {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, Pause, Play, Square, SkipForward, Timer } from 'lucide-react'
+import { ChevronDown, Pause, Play, Square, SkipForward, Timer, Volume1 } from 'lucide-react'
 import { Combobox } from '@/components/Combobox'
 import { DeviceWarning } from '@/components/DeviceWarning'
 import { Button } from '@/components/ui/button'
@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Progress } from '@/components/ui/progress'
 import { useNow } from '@/hooks/use-now'
-import { formatDuration, formatTime } from '@/lib/format'
+import { appName, formatDuration, formatTime } from '@/lib/format'
 import { command, onEvent, useStatus, type Ad, type Status } from '@/lib/ipc'
 import { run } from '@/lib/run'
 
@@ -79,6 +79,7 @@ function CurrentCard({ status }: { status: Status | undefined }) {
         <CardDescription>Now playing</CardDescription>
         <CardTitle className="text-xl">{title}</CardTitle>
         {detail && <CardDescription>{detail}</CardDescription>}
+        <Ducked status={status} />
       </CardHeader>
       {engine?.state === 'playing' && (
         <CardContent className="flex flex-col gap-2">
@@ -90,6 +91,24 @@ function CurrentCard({ status }: { status: Status | undefined }) {
         </CardContent>
       )}
     </Card>
+  )
+}
+
+/** "Spotify ducked −15 dB" / "Spotify paused" while a break has them. */
+function Ducked({ status }: { status: Status | undefined }) {
+  const affected = status?.ducking.affected ?? []
+  if (affected.length === 0) return null
+  const text = affected
+    .map((a) =>
+      a.kind === 'pause'
+        ? `${appName(a.name)} paused`
+        : `${appName(a.name)} ducked${a.db === null ? '' : ` −${Math.abs(Math.round(a.db))} dB`}`,
+    )
+    .join(', ')
+  return (
+    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      <Volume1 className="size-3.5" /> {text}
+    </p>
   )
 }
 

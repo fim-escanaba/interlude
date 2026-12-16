@@ -64,6 +64,26 @@ export interface Status {
 
 export type DuckMode = 'duck' | 'pause' | 'off'
 
+export interface DuckingSettings {
+  mode: DuckMode
+  /** Process names (`Spotify.exe`), matched ignoring case. */
+  targets: string[]
+  /** −40 to −3, relative to the app's own volume. */
+  duckDb: number
+  rampDownMs: number
+  rampUpMs: number
+}
+
+/** An app's audio session on one output device. */
+export interface SessionView {
+  processName: string
+  pid: number
+  device: string
+  /** 0–1, the Volume Mixer level. */
+  volume: number
+  isTarget: boolean
+}
+
 export interface DuckingStatus {
   mode: DuckMode
   state: 'idle' | 'ducking' | 'ducked' | 'restoring'
@@ -175,6 +195,11 @@ interface Commands {
   plays_list: [{ from?: string; to?: string; limit?: number }, Play[]]
   /** Returns how many plays it wrote. */
   plays_export_csv: [{ from?: string; to?: string; path: string }, number]
+  ducking_get: [Record<string, never>, DuckingSettings]
+  ducking_set: [{ settings: DuckingSettings }, DuckingSettings]
+  ducking_sessions: [Record<string, never>, SessionView[]]
+  /** Ducks (or pauses) the targets for 3 s, then restores them. */
+  ducking_test: [Record<string, never>, null]
 }
 
 /** Events: name → payload. */

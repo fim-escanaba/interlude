@@ -14,6 +14,11 @@ export function formatDb(db: number): string {
   return `${rounded > 0 ? '+' : '−'}${Math.abs(rounded).toFixed(1)} dB`
 }
 
+/** "Spotify.exe" → "Spotify". */
+export function appName(processName: string): string {
+  return processName.replace(/\.exe$/i, '')
+}
+
 /** −16.04 → "−16.0 LUFS". */
 export function formatLufs(lufs: number): string {
   return `${lufs < 0 ? '−' : ''}${Math.abs(lufs).toFixed(1)} LUFS`

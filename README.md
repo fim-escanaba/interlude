@@ -56,10 +56,10 @@ Crash safety: what a break is about to change goes in the `duck_state` table fir
 
 ## Pages
 
-- **Now Playing**: the ad playing and its progress, the next break or why there isn't one, Play break now, Skip, Stop, Pause (15, 30, 60 minutes or until resumed), and Play this ad.
+- **Now Playing**: the ad playing and its progress, which apps the break turned down or paused, the next break or why there isn't one, Play break now, Skip, Stop, Pause (15, 30, 60 minutes or until resumed), and Play this ad.
 - **Ads**: add files with the button or by dropping them on the window, then enable, rename, preview or remove each ad.
 - **Schedule**: on/off, interval, ads per break, gap and active hours per weekday, with a one-line summary.
-- **Audio**: output device, test tone, loudness target and ad trim.
+- **Audio**: output device, test tone, loudness target and ad trim; ducking mode, apps (typed, or picked from the apps using sound now), depth, fade times and a test.
 - **Play Log**: plays by date range, Export CSV.
 
 Errors show as toasts in the corner. A banner on Now Playing and Audio says when ads are playing on a fallback device.
@@ -129,6 +129,10 @@ The frontend talks to the backend only through these. Commands are in `app/src/i
 | command | `schedule_set` | `{ settings }` → `ScheduleSettings` | validates, saves, applies |
 | command | `plays_list` | `{ from?, to?, limit? }` → `Play[]` | started in `[from, to)`, newest first; default limit 1000 |
 | command | `plays_export_csv` | `{ from?, to?, path }` → `number` | writes a CSV (UTF-8 with BOM, local times) to `path`; returns the row count |
+| command | `ducking_get` | → `DuckingSettings` | `{ mode, targets, duckDb, rampDownMs, rampUpMs }`; `mode` is `duck`, `pause` or `off` |
+| command | `ducking_set` | `{ settings }` → `DuckingSettings` | validates (depth −40 to −3 dB, ramps up to 5000 ms), trims and dedupes targets, saves; from the next break |
+| command | `ducking_sessions` | → `SessionView[]` | `{ processName, pid, device, volume, isTarget }` for every app's audio session on every output device |
+| command | `ducking_test` | → `null` | ducks (or pauses) the targets, holds 3 s, restores; no ad plays; rejected during a break or when no target is playing |
 | event | `ads_progress` | `{ current, total, fileName }` | before each file of an `ads_add` is measured |
 | event | `status` | `Status` | sent on every change; playback progress at most once a second |
 | event | `hello` | `{ name, version }` | sent when a page finishes loading |
@@ -136,6 +140,17 @@ The frontend talks to the backend only through these. Commands are in `app/src/i
 `Status` is `{ startedAt, engine, output, schedule, ducking }`. `engine` is `{ state: "idle" }` or `{ state: "playing", adId, startedAt, durationMs, positionMs }`; `output` is `{ selected, active, warning }`, where `warning` is set while the chosen device is missing and ads play on the system default. `schedule` is `{ phase, currentBreak, nextBreakAt, reason, paused, pausedUntil, enabledAds }`: `phase` is `idle`, `preBreak`, `playing`, `gap` or `postBreak`, and `reason` says why there's no timer break soon ("Disabled", "No enabled ads", "Paused until 14:30", "Outside active hours"). `ducking` is `{ mode, state, affected }`: `mode` is `duck`, `pause` or `off`, `state` is `idle`, `ducking`, `ducked` or `restoring`, and `affected` lists `{ name, kind, db }` for each app a break turned down (`kind: "duck"`) or paused. Commands that fail reject with a message meant for the user.
 
 The audio tests that need a real output device are skipped by default; run them with `cargo test -- --ignored` (they make no sound; the ducking one only turns down the test's own silent audio session).
+
+## Testing
+
+`cargo test` and `npm run build` / `npm run lint` cover the logic. These need a real Windows PC with Spotify:
+
+1. Spotify playing, mode **Turn down**: a break (Play break now) ducks it smoothly and brings it back.
+2. Change Spotify's volume in the Volume Mixer mid-break: it's left where you put it after the break.
+3. Kill `interlude.exe` in Task Manager mid-break, then start Interlude again: Spotify comes back to its volume (the log says what was restored).
+4. Mode **Pause**: Spotify pauses for the break and resumes after. Press play in Spotify yourself mid-break: it keeps playing and isn't paused or resumed again.
+5. Spotify not running: the break still plays and no error toast appears.
+6. Unplug the ad output device: the warning banner shows and ads play on the system default; plug it back in and it switches back.
 
 ## Building and releasing
 
