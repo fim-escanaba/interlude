@@ -1,6 +1,6 @@
 //! Interlude's backend. The logic lives in plain-Rust modules that know nothing
 //! about Tauri (`core`, `storage`, `audio`, `ads`, `scheduler`, `plays`,
-//! `ducking`, and later `xair`); `ipc` and `shell` connect them to the window.
+//! `ducking`, `xair`); `ipc` and `shell` connect them to the window.
 
 pub mod ads;
 pub mod audio;
@@ -11,6 +11,7 @@ pub mod plays;
 pub mod scheduler;
 pub mod shell;
 pub mod storage;
+pub mod xair;
 
 use tauri::Manager;
 use tauri::webview::PageLoadEvent;
@@ -23,6 +24,7 @@ use crate::ducking::{Ducking, DuckingSettings};
 use crate::scheduler::settings::ScheduleSettings;
 use crate::scheduler::{Scheduler, Setup, SqliteLibrary, SystemClock};
 use crate::ipc::events::{self, Hello};
+use crate::xair::{Mixer, MixerSettings, Timing};
 
 pub fn run() {
     let config = Config::from_env();
@@ -68,9 +70,12 @@ pub fn run() {
             ipc::commands::ducking::ducking_set,
             ipc::commands::ducking::ducking_sessions,
             ipc::commands::ducking::ducking_test,
+            ipc::commands::mixer::mixer_get,
+            ipc::commands::mixer::mixer_set,
+            ipc::commands::mixer::mixer_discover,
         ])
         .setup(move |app| {
-            let (pool, audio, schedule, enabled_ads, ducking) = tauri::async_runtime::block_on(async {
+            let (pool, audio, schedule, enabled_ads, ducking, mixer) = tauri::async_runtime::block_on(async {
                 let pool = storage::db::connect(&config.database_path()).await?;
                 let audio: AudioSettings = storage::settings::get(&pool).await?;
                 let schedule: ScheduleSettings = storage::settings::get(&pool).await?;
@@ -79,7 +84,8 @@ pub fn run() {
                 let ducking = Ducking::start(pool.clone(), ducking_settings, ducking::system);
                 // Before the scheduler can start a break: undo what a crash left ducked.
                 ducking.restore_leftovers().await;
-                anyhow::Ok((pool, audio, schedule, enabled_ads, ducking))
+                let mixer: MixerSettings = storage::settings::get(&pool).await?;
+                anyhow::Ok((pool, audio, schedule, enabled_ads, ducking, mixer))
             })?;
             ducking::install_panic_hook();
             // The webview may load ad files (preview) from the ads folder and
@@ -96,7 +102,10 @@ pub fn run() {
                 enabled_ads,
             });
             tauri::async_runtime::spawn(scheduler_task);
-            app.manage(AppState::new(config, pool, engine, scheduler, ducking));
+            // Its own task: a missing mixer never holds up anything else.
+            let (mixer, mixer_task) = Mixer::new(mixer, Timing::default());
+            tauri::async_runtime::spawn(mixer_task);
+            app.manage(AppState::new(config, pool, engine, scheduler, ducking, mixer));
             ipc::status::spawn_hub(app.handle().clone());
             shell::tray::create(app.handle())?;
             // The window starts hidden (tauri.conf.json), so --minimized never flashes it.

@@ -54,6 +54,12 @@ In pause mode it pauses them through Windows media controls instead (what the me
 
 Crash safety: what a break is about to change goes in the `duck_state` table first and is removed once restored. At startup, before the scheduler runs, leftover rows are restored (same pid first, then same process name; a volume moved off the duck ramp since counts as the user's and is left alone; paused apps are resumed if they're still paused), then cleared. Quit, sign-out and shutdown restore at once without the ramp, and so does a panic (best effort).
 
+## Mixer
+
+Optional, off by default: Interlude can connect to a Behringer X Air (XR12, XR16, XR18, X18) or Midas MR mixer over OSC (UDP 10024) to show and set the PC feed channel and check the mixer-side duck. Turned off, it sends nothing at all. One task owns the connection: it asks `/xinfo` (three tries, 2 s each, then "unreachable", retried with backoff up to 30 s), subscribes to changes made elsewhere with `/xremote` every 8 s, and polls `/xinfo` and the PC channel's name, fader and mute every 5 s. A missing mixer only changes its status; breaks play regardless.
+
+Every OSC address and value map is in `app/src/xair/addr.rs`, with where each came from. **None is confirmed on a real mixer yet** (`READS_CONFIRMED`, `WRITES_CONFIRMED`). Tests run against a fake X Air (`app/src/xair/fake.rs`). `RUST_LOG=interlude_lib::xair=trace` logs every message in and out.
+
 ## Pages
 
 - **Now Playing**: the ad playing and its progress, which apps the break turned down or paused, the next break or why there isn't one, Play break now, Skip, Stop, Pause (15, 30, 60 minutes or until resumed), and Play this ad.
@@ -133,11 +139,14 @@ The frontend talks to the backend only through these. Commands are in `app/src/i
 | command | `ducking_set` | `{ settings }` → `DuckingSettings` | validates (depth −40 to −3 dB, ramps up to 5000 ms), trims and dedupes targets, saves; from the next break |
 | command | `ducking_sessions` | → `SessionView[]` | `{ processName, pid, device, volume, isTarget }` for every app's audio session on every output device |
 | command | `ducking_test` | → `null` | ducks (or pauses) the targets, holds 3 s, restores; no ad plays; rejected during a break or when no target is playing |
+| command | `mixer_get` | → `MixerSettings` | `{ enabled, host, pcChannel, micChannels, duckBus, expected }`; `expected` is `{ thresholdDb, rangeDb, attackMs, holdMs, releaseMs }` |
+| command | `mixer_set` | `{ settings }` → `MixerSettings` | validates channel and bus numbers against the connected model, saves, reconnects if the host changed |
+| command | `mixer_discover` | → `FoundMixer[]` | broadcasts `/xinfo` for 2 s; `{ ip, name, model, firmware }` per mixer |
 | event | `ads_progress` | `{ current, total, fileName }` | before each file of an `ads_add` is measured |
 | event | `status` | `Status` | sent on every change; playback progress at most once a second |
 | event | `hello` | `{ name, version }` | sent when a page finishes loading |
 
-`Status` is `{ startedAt, engine, output, schedule, ducking }`. `engine` is `{ state: "idle" }` or `{ state: "playing", adId, startedAt, durationMs, positionMs }`; `output` is `{ selected, active, warning }`, where `warning` is set while the chosen device is missing and ads play on the system default. `schedule` is `{ phase, currentBreak, nextBreakAt, reason, paused, pausedUntil, enabledAds }`: `phase` is `idle`, `preBreak`, `playing`, `gap` or `postBreak`, and `reason` says why there's no timer break soon ("Disabled", "No enabled ads", "Paused until 14:30", "Outside active hours"). `ducking` is `{ mode, state, affected }`: `mode` is `duck`, `pause` or `off`, `state` is `idle`, `ducking`, `ducked` or `restoring`, and `affected` lists `{ name, kind, db }` for each app a break turned down (`kind: "duck"`) or paused. Commands that fail reject with a message meant for the user.
+`Status` is `{ startedAt, engine, output, schedule, ducking, mixer }`. `engine` is `{ state: "idle" }` or `{ state: "playing", adId, startedAt, durationMs, positionMs }`; `output` is `{ selected, active, warning }`, where `warning` is set while the chosen device is missing and ads play on the system default. `schedule` is `{ phase, currentBreak, nextBreakAt, reason, paused, pausedUntil, enabledAds }`: `phase` is `idle`, `preBreak`, `playing`, `gap` or `postBreak`, and `reason` says why there's no timer break soon ("Disabled", "No enabled ads", "Paused until 14:30", "Outside active hours"). `ducking` is `{ mode, state, affected }`: `mode` is `duck`, `pause` or `off`, `state` is `idle`, `ducking`, `ducked` or `restoring`, and `affected` lists `{ name, kind, db }` for each app a break turned down (`kind: "duck"`) or paused. `mixer` is `{ state, model, name, firmware, since, lastError, warning, pcChannel }`: `state` is `disabled`, `connecting`, `connected` or `unreachable`, and `pcChannel` is `{ number, name, fader, faderDb, muted }` (`faderDb: null` is −∞). Commands that fail reject with a message meant for the user.
 
 The audio tests that need a real output device are skipped by default; run them with `cargo test -- --ignored` (they make no sound; the ducking one only turns down the test's own silent audio session).
 

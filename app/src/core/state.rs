@@ -7,22 +7,23 @@ use crate::core::config::Config;
 use crate::core::shutdown::Shutdown;
 use crate::ducking::Ducking;
 use crate::scheduler::Scheduler;
+use crate::xair::Mixer;
 
 /// Everything the app shares, managed by Tauri (`app.state::<AppState>()`).
-/// Later phases add the mixer handle.
 pub struct AppState {
     pub config: Config,
     pub pool: SqlitePool,
     pub engine: Engine,
     pub scheduler: Scheduler,
     pub ducking: Ducking,
+    pub mixer: Mixer,
     pub shutdown: Arc<Shutdown>,
     /// When this run of the app started.
     pub started_at: chrono::DateTime<chrono::Utc>,
 }
 
 impl AppState {
-    pub fn new(config: Config, pool: SqlitePool, engine: Engine, scheduler: Scheduler, ducking: Ducking) -> Self {
+    pub fn new(config: Config, pool: SqlitePool, engine: Engine, scheduler: Scheduler, ducking: Ducking, mixer: Mixer) -> Self {
         let shutdown = Arc::new(Shutdown::default());
         // Hooks run newest first, so the database, registered first, closes last.
         let closing = pool.clone();
@@ -42,6 +43,7 @@ impl AppState {
             engine,
             scheduler,
             ducking,
+            mixer,
             shutdown,
             started_at: chrono::Utc::now(),
         }

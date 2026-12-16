@@ -6,5 +6,6 @@ pub mod app;
 pub mod audio;
 pub mod control;
 pub mod ducking;
+pub mod mixer;
 pub mod plays;
 pub mod schedule;

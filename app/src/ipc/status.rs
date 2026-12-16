@@ -11,11 +11,12 @@ use crate::core::state::AppState;
 use crate::ducking::DuckingStatus;
 use crate::ipc::events::{self, Event};
 use crate::scheduler::ScheduleStatus;
+use crate::xair::MixerStatus;
 
 /// Progress-only changes (the playing ad's position) are sent at most this often.
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
 
-/// The live state the Now Playing page shows. Handoff 04 adds the mixer.
+/// The live state the Now Playing page shows.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
@@ -25,6 +26,7 @@ pub struct Status {
     pub output: OutputState,
     pub schedule: ScheduleStatus,
     pub ducking: DuckingStatus,
+    pub mixer: MixerStatus,
 }
 
 impl Event for Status {
@@ -39,6 +41,7 @@ impl Status {
             output: state.engine.output().borrow().clone(),
             schedule: state.scheduler.status().borrow().clone(),
             ducking: state.ducking.status().borrow().clone(),
+            mixer: state.mixer.status().borrow().clone(),
         }
     }
 
@@ -60,6 +63,7 @@ pub fn spawn_hub<R: Runtime>(app: AppHandle<R>) {
         let mut output = state.engine.output();
         let mut schedule = state.scheduler.status();
         let mut ducking = state.ducking.status();
+        let mut mixer = state.mixer.status();
         let mut last: Option<(Status, Instant)> = None;
         loop {
             tokio::select! {
@@ -67,6 +71,7 @@ pub fn spawn_hub<R: Runtime>(app: AppHandle<R>) {
                 changed = output.changed() => if changed.is_err() { break },
                 changed = schedule.changed() => if changed.is_err() { break },
                 changed = ducking.changed() => if changed.is_err() { break },
+                changed = mixer.changed() => if changed.is_err() { break },
             }
             let status = Status::current(&state);
             if let Some((sent, at)) = &last

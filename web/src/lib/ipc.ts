@@ -60,6 +60,58 @@ export interface Status {
   output: OutputState
   schedule: ScheduleStatus
   ducking: DuckingStatus
+  mixer: MixerStatus
+}
+
+export type MixerState = 'disabled' | 'connecting' | 'connected' | 'unreachable'
+
+export interface MixerChannel {
+  number: number
+  name: string | null
+  /** Fader position 0–1. */
+  fader: number | null
+  /** null with a fader of 0 is −∞. */
+  faderDb: number | null
+  muted: boolean | null
+}
+
+export interface MixerStatus {
+  state: MixerState
+  model: string | null
+  name: string | null
+  firmware: string | null
+  /** Unreachable since (RFC 3339). */
+  since: string | null
+  lastError: string | null
+  /** Unknown model, or a channel the model doesn't have. */
+  warning: string | null
+  pcChannel: MixerChannel | null
+}
+
+export interface MixerExpected {
+  thresholdDb: number
+  /** Negative: how far the gate cuts. */
+  rangeDb: number
+  attackMs: number
+  holdMs: number
+  releaseMs: number
+}
+
+export interface MixerSettings {
+  enabled: boolean
+  host: string
+  pcChannel: number
+  micChannels: number[]
+  duckBus: number
+  expected: MixerExpected
+}
+
+/** A mixer that answered discovery. */
+export interface FoundMixer {
+  ip: string
+  name: string
+  model: string
+  firmware: string
 }
 
 export type DuckMode = 'duck' | 'pause' | 'off'
@@ -200,6 +252,10 @@ interface Commands {
   ducking_sessions: [Record<string, never>, SessionView[]]
   /** Ducks (or pauses) the targets for 3 s, then restores them. */
   ducking_test: [Record<string, never>, null]
+  mixer_get: [Record<string, never>, MixerSettings]
+  mixer_set: [{ settings: MixerSettings }, MixerSettings]
+  /** Broadcasts for 2 s. */
+  mixer_discover: [Record<string, never>, FoundMixer[]]
 }
 
 /** Events: name → payload. */
