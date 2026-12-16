@@ -64,6 +64,9 @@ pub async fn ads_add(app: AppHandle, state: State<'_, AppState>, paths: Vec<Stri
         events::emit(&app, &progress)
     })
     .await;
+    if results.iter().any(|r| r.ad.is_some()) {
+        state.scheduler.ads_changed();
+    }
     Ok(results)
 }
 
@@ -76,10 +79,14 @@ pub async fn ads_update(
     enabled: Option<bool>,
 ) -> CommandResult<AdView> {
     let ad = ads::update(&state.pool, id, title.as_deref(), enabled).await?;
+    if enabled.is_some() {
+        state.scheduler.ads_changed();
+    }
     Ok(view(&state, vec![ad]).await?.remove(0))
 }
 
-/// `ads_remove`: stops the ad if it's playing, then deletes it and its file.
+/// `ads_remove`: stops the ad if it's playing (the break goes on to its next
+/// ad), then deletes it and its file.
 #[tauri::command]
 pub async fn ads_remove(state: State<'_, AppState>, id: i64) -> CommandResult<()> {
     let playing = matches!(*state.engine.state().borrow(), EngineState::Playing { ad_id, .. } if ad_id == id);
@@ -87,5 +94,6 @@ pub async fn ads_remove(state: State<'_, AppState>, id: i64) -> CommandResult<()
         state.engine.stop();
     }
     ads::remove(&state.pool, &state.config.ads_dir(), id).await?;
+    state.scheduler.ads_changed();
     Ok(())
 }

@@ -4,3 +4,6 @@
 pub mod ads;
 pub mod app;
 pub mod audio;
+pub mod control;
+pub mod plays;
+pub mod schedule;

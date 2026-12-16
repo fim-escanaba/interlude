@@ -26,12 +26,69 @@ export interface OutputState {
   warning: string | null
 }
 
+export type Trigger = 'schedule' | 'manual_break' | 'manual_ad'
+export type Outcome = 'completed' | 'skipped' | 'stopped' | 'failed'
+export type Phase = 'idle' | 'preBreak' | 'playing' | 'gap' | 'postBreak'
+
+export interface BreakStatus {
+  trigger: Trigger
+  adCount: number
+  /** 1-based; 0 before the first ad. */
+  adIndex: number
+  adId: number | null
+  adTitle: string | null
+}
+
+export interface ScheduleStatus {
+  phase: Phase
+  currentBreak: BreakStatus | null
+  /** When the timer plays the next break (RFC 3339). */
+  nextBreakAt: string | null
+  /** Why there's no timer break soon: "Disabled", "No enabled ads", "Paused until 14:30"... */
+  reason: string | null
+  paused: boolean
+  /** Null while paused means until resumed. */
+  pausedUntil: string | null
+  enabledAds: number
+}
+
 /** The live state the Now Playing page shows. Later phases add to it. */
 export interface Status {
   /** When this run of the app started (RFC 3339). */
   startedAt: string
   engine: EngineState
   output: OutputState
+  schedule: ScheduleStatus
+}
+
+export interface TimeRange {
+  /** "HH:MM", local time. An end at or before the start runs past midnight. */
+  start: string
+  end: string
+}
+
+export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+
+export interface ScheduleSettings {
+  enabled: boolean
+  /** Minutes from the end of one break to the start of the next, 1–240. */
+  intervalMinutes: number
+  /** 1–5. */
+  adsPerBreak: number
+  gapMs: number
+  /** No ranges on a day: active all day. */
+  activeHours: Record<Weekday, TimeRange[]>
+}
+
+export interface Play {
+  id: number
+  adId: number | null
+  adTitle: string
+  startedAt: string
+  endedAt: string
+  outcome: Outcome
+  trigger: Trigger
+  error: string | null
 }
 
 export interface AudioSettings {
@@ -96,6 +153,18 @@ interface Commands {
   ads_add: [{ paths: string[] }, ImportResult[]]
   ads_update: [{ id: number; title?: string; enabled?: boolean }, Ad]
   ads_remove: [{ id: number }, null]
+  control_break: [Record<string, never>, null]
+  control_play_ad: [{ id: number }, null]
+  control_skip: [Record<string, never>, null]
+  control_stop: [Record<string, never>, null]
+  /** minutes: null pauses until resumed. */
+  control_pause: [{ minutes: number | null }, null]
+  control_resume: [Record<string, never>, null]
+  schedule_get: [Record<string, never>, ScheduleSettings]
+  schedule_set: [{ settings: ScheduleSettings }, ScheduleSettings]
+  plays_list: [{ from?: string; to?: string; limit?: number }, Play[]]
+  /** Returns how many plays it wrote. */
+  plays_export_csv: [{ from?: string; to?: string; path: string }, number]
 }
 
 /** Events: name → payload. */

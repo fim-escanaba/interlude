@@ -1,11 +1,14 @@
 //! Interlude's backend. The logic lives in plain-Rust modules that know nothing
-//! about Tauri (`core`, `storage`, `audio`, and later `scheduler`, `ducking`,
-//! `xair`); `ipc` and `shell` connect them to the window.
+//! about Tauri (`core`, `storage`, `audio`, `ads`, `scheduler`, `plays`,
+//! `ducking`, and later `xair`); `ipc` and `shell` connect them to the window.
 
 pub mod ads;
 pub mod audio;
 pub mod core;
+pub mod ducking;
 pub mod ipc;
+pub mod plays;
+pub mod scheduler;
 pub mod shell;
 pub mod storage;
 
@@ -16,6 +19,9 @@ use crate::audio::engine::Engine;
 use crate::audio::settings::AudioSettings;
 use crate::core::config::Config;
 use crate::core::state::AppState;
+use crate::ducking::NoopDucker;
+use crate::scheduler::settings::ScheduleSettings;
+use crate::scheduler::{Scheduler, Setup, SqliteLibrary, SystemClock};
 use crate::ipc::events::{self, Hello};
 
 pub fn run() {
@@ -48,18 +54,40 @@ pub fn run() {
             ipc::commands::ads::ads_add,
             ipc::commands::ads::ads_update,
             ipc::commands::ads::ads_remove,
+            ipc::commands::control::control_break,
+            ipc::commands::control::control_play_ad,
+            ipc::commands::control::control_skip,
+            ipc::commands::control::control_stop,
+            ipc::commands::control::control_pause,
+            ipc::commands::control::control_resume,
+            ipc::commands::schedule::schedule_get,
+            ipc::commands::schedule::schedule_set,
+            ipc::commands::plays::plays_list,
+            ipc::commands::plays::plays_export_csv,
         ])
         .setup(move |app| {
-            let (pool, audio) = tauri::async_runtime::block_on(async {
+            let (pool, audio, schedule, enabled_ads) = tauri::async_runtime::block_on(async {
                 let pool = storage::db::connect(&config.database_path()).await?;
                 let audio: AudioSettings = storage::settings::get(&pool).await?;
-                anyhow::Ok((pool, audio))
+                let schedule: ScheduleSettings = storage::settings::get(&pool).await?;
+                let enabled_ads = ads::enabled_ids(&pool).await?;
+                anyhow::Ok((pool, audio, schedule, enabled_ads))
             })?;
             // The webview may load ad files (preview) from the ads folder and
             // nowhere else; tauri.conf.json's asset protocol scope is empty.
             app.asset_protocol_scope().allow_directory(config.ads_dir(), false)?;
             let engine = Engine::start(audio.device);
-            app.manage(AppState::new(config, pool, engine));
+            let (scheduler, scheduler_task) = Scheduler::new(Setup {
+                library: SqliteLibrary(pool.clone()),
+                ads_dir: config.ads_dir(),
+                player: engine.clone(),
+                ducker: NoopDucker,
+                clock: SystemClock,
+                settings: schedule,
+                enabled_ads,
+            });
+            tauri::async_runtime::spawn(scheduler_task);
+            app.manage(AppState::new(config, pool, engine, scheduler));
             ipc::status::spawn_hub(app.handle().clone());
             shell::tray::create(app.handle())?;
             // The window starts hidden (tauri.conf.json), so --minimized never flashes it.

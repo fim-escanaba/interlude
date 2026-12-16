@@ -7,7 +7,7 @@ Plays ad spots on a schedule on a venue or event audio PC. During each break it 
 
 ## How it runs
 
-- A normal window plus a **tray icon**. **Closing the window hides it to the tray**, and the schedule keeps running. Left-click the tray icon, or choose **Open**, to bring the window back. Only tray → **Quit** exits.
+- A normal window plus a **tray icon**. **Closing the window hides it to the tray**, and the schedule keeps running. Left-click the tray icon, or choose **Open**, to bring the window back. The tray menu also has **Play ad break now** and **Pause schedule** / **Resume schedule**. Only tray → **Quit** exits.
 - It **starts at sign-in for every user**, in the tray with no window (`interlude.exe --minimized`, from the `Interlude` value under `HKLM\Software\Microsoft\Windows\CurrentVersion\Run`).
 - **Single instance:** launching it again (Start menu, desktop shortcut) shows the running copy's window.
 - It runs as the signed-in user, which per-app volume and media controls need.
@@ -39,6 +39,12 @@ Everything lives in `data\` inside the install folder. Setup gives every user (B
 Ads are measured once when added (EBU R128 integrated loudness and true peak) and normalized to the loudness target, at most ±12 dB, then never louder than −1 dBTP. Preview in the Ads page plays through the webview from the `ads` folder only (the asset protocol is scoped to it at startup), on this computer's default speakers.
 
 `INTERLUDE_DATA_DIR` overrides the folder. Debug builds use `app\data\`. `RUST_LOG` sets the log level (default `info`).
+
+## Scheduling
+
+A break is a few ads in a row. The timer plays one every *interval* minutes, counted from the **end** of the previous break, and only within the active hours (local time, per weekday; a day with no ranges is active all day; a range ending at or before its start runs past midnight). When the timer would land outside them, the count starts over when they next begin. Ads are picked from a shuffle bag: each enabled ad plays once before any repeats, and never twice in a row. **Play break now** and **Play this ad** work any time no break is playing, even while the schedule is paused. Pausing and the bag are kept in memory: restarting resumes the schedule and reshuffles.
+
+Each break: duck other apps → wait for the duck ramp + 250 ms → ads, with the gap between them → restore other apps. Stopping a break still restores them. Every ad played goes in the play log with how it ended (completed, skipped, stopped, failed) and what started it.
 
 ## Layout
 
@@ -95,11 +101,21 @@ The frontend talks to the backend only through these. Commands are in `app/src/i
 | command | `ads_add` | `{ paths }` → `ImportResult[]` | measures, copies to `data\ads\<uuid>.<ext>`; one result per file |
 | command | `ads_update` | `{ id, title?, enabled? }` → `Ad` | rename, enable/disable |
 | command | `ads_remove` | `{ id }` → `null` | stops it if playing, deletes the row and file |
+| command | `control_break` | → `null` | a full break from the shuffle bag now; rejected while a break plays |
+| command | `control_play_ad` | `{ id }` → `null` | one ad as its own break, leaving the bag alone; rejected while a break plays |
+| command | `control_skip` | → `null` | the next ad, or the end of the break |
+| command | `control_stop` | → `null` | ends the break; other apps are still restored |
+| command | `control_pause` | `{ minutes }` → `null` | pauses the timer for 1–1440 minutes, or until resumed (`null`); manual breaks still play |
+| command | `control_resume` | → `null` | |
+| command | `schedule_get` | → `ScheduleSettings` | `{ enabled, intervalMinutes, adsPerBreak, gapMs, activeHours }` |
+| command | `schedule_set` | `{ settings }` → `ScheduleSettings` | validates, saves, applies |
+| command | `plays_list` | `{ from?, to?, limit? }` → `Play[]` | started in `[from, to)`, newest first; default limit 1000 |
+| command | `plays_export_csv` | `{ from?, to?, path }` → `number` | writes a CSV (UTF-8 with BOM, local times) to `path`; returns the row count |
 | event | `ads_progress` | `{ current, total, fileName }` | before each file of an `ads_add` is measured |
 | event | `status` | `Status` | sent on every change; playback progress at most once a second |
 | event | `hello` | `{ name, version }` | sent when a page finishes loading |
 
-`Status` is `{ startedAt, engine, output }`. `engine` is `{ state: "idle" }` or `{ state: "playing", adId, startedAt, durationMs, positionMs }`; `output` is `{ selected, active, warning }`, where `warning` is set while the chosen device is missing and ads play on the system default. Commands that fail reject with a message meant for the user.
+`Status` is `{ startedAt, engine, output, schedule }`. `engine` is `{ state: "idle" }` or `{ state: "playing", adId, startedAt, durationMs, positionMs }`; `output` is `{ selected, active, warning }`, where `warning` is set while the chosen device is missing and ads play on the system default. `schedule` is `{ phase, currentBreak, nextBreakAt, reason, paused, pausedUntil, enabledAds }`: `phase` is `idle`, `preBreak`, `playing`, `gap` or `postBreak`, and `reason` says why there's no timer break soon ("Disabled", "No enabled ads", "Paused until 14:30", "Outside active hours"). Commands that fail reject with a message meant for the user.
 
 The audio tests that need a real output device are skipped by default; run them with `cargo test -- --ignored` (they make no sound).
 
