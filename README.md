@@ -1,15 +1,104 @@
 # Interlude
 
-Plays ad spots on a schedule on a venue or event audio PC, ducks or pauses other apps (Spotify by default) during each break, and shows a Behringer/Midas X Air mixer's status. A Windows desktop app built with Tauri; see [docs/SPEC.md](docs/SPEC.md).
+Plays ad spots on a schedule on a venue or event audio PC. During each break it ducks or pauses other apps (Spotify by default), then brings them back, and it can show a Behringer/Midas X Air mixer's status over OSC. It's a Windows desktop app with no accounts, no server and no network listener. The full product spec is [docs/SPEC.md](docs/SPEC.md).
+
+- **Install it:** download `Interlude-Setup-<version>.exe` from [Releases](../../releases) and run it as an administrator.
+- **Work on it:** see [Development](#development).
+
+## How it runs
+
+- A normal window plus a **tray icon**. **Closing the window hides it to the tray**, and the schedule keeps running. Left-click the tray icon, or choose **Open**, to bring the window back. Only tray → **Quit** exits.
+- It **starts at sign-in for every user**, in the tray with no window (`interlude.exe --minimized`, from the `Interlude` value under `HKLM\Software\Microsoft\Windows\CurrentVersion\Run`).
+- **Single instance:** launching it again (Start menu, desktop shortcut) shows the running copy's window.
+- It runs as the signed-in user, which per-app volume and media controls need.
+- **Shutdown cleanup** (restoring ducked apps, closing the database) runs on Quit and when Windows signs out or shuts down. A forced kill skips it; the next start restores from the database instead.
+
+## Installing
+
+The installer needs administrator rights. It:
+
+- installs to `C:\Program Files\FIM District Escanaba Event\Interlude`
+- adds Start menu and desktop shortcuts and the startup entry above
+- installs the Microsoft Edge WebView2 Runtime if it's missing (current Windows 10/11 already has it; setup downloads it from Microsoft, so that machine needs internet)
+- offers to launch Interlude when it finishes
+
+Installing over an earlier version closes Interlude for every user, replaces the program and keeps all data. Uninstalling removes the program, shortcuts and startup entry, and keeps the `data` folder.
+
+Volunteer Check-In installs under the same publisher folder; the two don't touch each other's files.
+
+## Data
+
+Everything lives in `data\` inside the install folder. Setup gives every user (BUILTIN\Users) modify access to it, since Interlude runs as whoever is signed in.
+
+| File | What |
+| --- | --- |
+| `interlude.db` | SQLite database (WAL mode): settings, and later the ad library, schedule and play log |
+| `ads\` | the ad library's audio files |
+| `interlude.log` | log; at 1 MiB it moves to `interlude.log.1` and a new one starts |
+
+`INTERLUDE_DATA_DIR` overrides the folder. Debug builds use `app\data\`. `RUST_LOG` sets the log level (default `info`).
+
+## Layout
+
+```
+app/          Rust crate (Tauri v2)
+  src/core/       config, logging, shutdown, shared state (no Tauri)
+  src/storage/    SQLite connection and typed settings (no Tauri)
+  src/ipc/        Tauri commands and events: thin wrappers
+  src/shell/      window, tray, close-to-tray and exit handling
+  migrations/     SQL migrations, embedded at compile time
+  icons/          app icon (made by scripts/make-icons.py)
+  tauri.conf.json
+web/          frontend: React 19, TypeScript, Vite, Tailwind v4, shadcn/ui
+  src/lib/ipc.ts  typed commands and events, useStatus()
+installer/    Inno Setup script
+scripts/      build.ps1, make-icons.py
+docs/SPEC.md  product spec
+```
 
 ## Development
 
+Needs Rust, Node.js 22 and the WebView2 runtime. For installers, also Inno Setup 6.
+
 ```powershell
-cd web; npm install
-npm run tauri dev        # starts Vite on :5173 and the app, reloading on changes
+cd web
+npm install
+npm run tauri dev        # Vite on :5173 plus the app; reloads on changes to either
 ```
 
-Debug builds keep their data in `app/data/`.
+`npm run tauri` runs the Tauri CLI against `../app` (see `web/scripts/tauri.mjs`). If you've installed `cargo install tauri-cli`, `cargo tauri dev` in `app\` works too.
+
+Before each commit:
+
+```powershell
+cd app; cargo test; cargo clippy --all-targets
+cd web; npm run build; npm run lint
+```
+
+The icon is drawn by `scripts/make-icons.py` (`pip install pillow`). Run it after changing the design and commit what it writes.
+
+## Commands and events
+
+The frontend talks to the backend only through these. Commands are in `app/src/ipc/commands.rs`, events in `app/src/ipc/events.rs`, and both are typed in `web/src/lib/ipc.ts`.
+
+| Kind | Name | Payload / result | Notes |
+| --- | --- | --- | --- |
+| command | `app_info` | `{ name, version, dataDir }` | sidebar footer shows the version |
+| command | `get_status` | `Status` | the snapshot `useStatus()` starts from |
+| event | `status` | `Status` | sent when the status changes |
+| event | `hello` | `{ name, version }` | sent when a page finishes loading |
+
+`Status` is `{ startedAt }` for now; later phases add the player, schedule, ducking and mixer state.
+
+## Building and releasing
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1     # -SkipInstaller for just the exe
+```
+
+This runs `npm ci`, the frontend lint and `cargo test --release`, builds the app with `tauri build --no-bundle` (which builds the frontend and embeds it), downloads the WebView2 bootstrapper into `installer\redist\` if it isn't there, and writes `dist\Interlude-Setup-<version>.exe`.
+
+To release, bump `version` in `app/Cargo.toml`, commit, and push a tag `v<version>`. The Release workflow builds the installer and attaches it to a GitHub release. Running the workflow by hand builds the installer without releasing.
 
 ## License
 

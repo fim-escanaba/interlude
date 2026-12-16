@@ -1,0 +1,71 @@
+# Builds the Windows installer and publishes it as a GitHub release.
+#
+# - Pushing a tag such as v0.2.0 builds the installer and creates the v0.2.0
+#   release with it attached. The tag must match `version` in app/Cargo.toml.
+# - Running the workflow by hand (Actions > Release > Run workflow) only builds
+#   the installer and attaches it to the run as an artifact, to test a build
+#   without releasing it.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # windows-2025 ships Inno Setup 6 and Rust, which scripts/build.ps1 uses.
+    # build.ps1 downloads the WebView2 bootstrapper the installer bundles.
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+
+      - name: Read version
+        run: |
+          $version = (Select-String app/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' |
+              Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and "v$version" -ne $env:GITHUB_REF_NAME) {
+              throw "Tag $env:GITHUB_REF_NAME does not match version $version in app/Cargo.toml. Bump the version, commit, and tag v$version instead."
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Build
+        run: ./scripts/build.ps1
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Interlude-Setup-${{ env.VERSION }}
+          path: dist/Interlude-Setup-${{ env.VERSION }}.exe
+          if-no-files-found: error
+
+      - name: Create release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = @"
+          Download ``Interlude-Setup-$env:VERSION.exe`` below and run it as an administrator. Installing over an earlier version keeps all data, including the ad library.
+          "@
+          gh release create $env:GITHUB_REF_NAME "dist/Interlude-Setup-$env:VERSION.exe" `
+              --verify-tag --title $env:GITHUB_REF_NAME --notes $notes --generate-notes
