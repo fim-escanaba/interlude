@@ -19,7 +19,7 @@ use crate::audio::engine::Engine;
 use crate::audio::settings::AudioSettings;
 use crate::core::config::Config;
 use crate::core::state::AppState;
-use crate::ducking::NoopDucker;
+use crate::ducking::{Ducking, DuckingSettings};
 use crate::scheduler::settings::ScheduleSettings;
 use crate::scheduler::{Scheduler, Setup, SqliteLibrary, SystemClock};
 use crate::ipc::events::{self, Hello};
@@ -66,13 +66,18 @@ pub fn run() {
             ipc::commands::plays::plays_export_csv,
         ])
         .setup(move |app| {
-            let (pool, audio, schedule, enabled_ads) = tauri::async_runtime::block_on(async {
+            let (pool, audio, schedule, enabled_ads, ducking) = tauri::async_runtime::block_on(async {
                 let pool = storage::db::connect(&config.database_path()).await?;
                 let audio: AudioSettings = storage::settings::get(&pool).await?;
                 let schedule: ScheduleSettings = storage::settings::get(&pool).await?;
                 let enabled_ads = ads::enabled_ids(&pool).await?;
-                anyhow::Ok((pool, audio, schedule, enabled_ads))
+                let ducking_settings: DuckingSettings = storage::settings::get(&pool).await?;
+                let ducking = Ducking::start(pool.clone(), ducking_settings, ducking::system);
+                // Before the scheduler can start a break: undo what a crash left ducked.
+                ducking.restore_leftovers().await;
+                anyhow::Ok((pool, audio, schedule, enabled_ads, ducking))
             })?;
+            ducking::install_panic_hook();
             // The webview may load ad files (preview) from the ads folder and
             // nowhere else; tauri.conf.json's asset protocol scope is empty.
             app.asset_protocol_scope().allow_directory(config.ads_dir(), false)?;
@@ -81,13 +86,13 @@ pub fn run() {
                 library: SqliteLibrary(pool.clone()),
                 ads_dir: config.ads_dir(),
                 player: engine.clone(),
-                ducker: NoopDucker,
+                ducker: ducking.clone(),
                 clock: SystemClock,
                 settings: schedule,
                 enabled_ads,
             });
             tauri::async_runtime::spawn(scheduler_task);
-            app.manage(AppState::new(config, pool, engine, scheduler));
+            app.manage(AppState::new(config, pool, engine, scheduler, ducking));
             ipc::status::spawn_hub(app.handle().clone());
             shell::tray::create(app.handle())?;
             // The window starts hidden (tauri.conf.json), so --minimized never flashes it.

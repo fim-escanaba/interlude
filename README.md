@@ -32,7 +32,7 @@ Everything lives in `data\` inside the install folder. Setup gives every user (B
 
 | File | What |
 | --- | --- |
-| `interlude.db` | SQLite database (WAL mode): settings, and later the ad library, schedule and play log |
+| `interlude.db` | SQLite database (WAL mode): settings, the ad library, the play log, and `duck_state` (what a break turned down, until it's restored) |
 | `ads\` | the ad library's audio files, named `<uuid>.<ext>` |
 | `interlude.log` | log; at 1 MiB it moves to `interlude.log.1` and a new one starts |
 
@@ -45,6 +45,12 @@ Ads are measured once when added (EBU R128 integrated loudness and true peak) an
 A break is a few ads in a row. The timer plays one every *interval* minutes, counted from the **end** of the previous break, and only within the active hours (local time, per weekday; a day with no ranges is active all day; a range ending at or before its start runs past midnight). When the timer would land outside them, the count starts over when they next begin. Ads are picked from a shuffle bag: each enabled ad plays once before any repeats, and never twice in a row. **Play break now** and **Play this ad** work any time no break is playing, even while the schedule is paused. Pausing and the bag are kept in memory: restarting resumes the schedule and reshuffles.
 
 Each break: duck other apps → wait for the duck ramp + 250 ms → ads, with the gap between them → restore other apps. Stopping a break still restores them. Every ad played goes in the play log with how it ended (completed, skipped, stopped, failed) and what started it.
+
+## Ducking
+
+During a break Interlude turns the target apps (`Spotify.exe` by default, matched by process name) down by the duck depth (−15 dB by default), relative to their own level, then back up. It uses each app's Windows session volume, the per-app level in the Volume Mixer, on every active output device, since Spotify may play somewhere other than the ad output. There's no virtual device and no audio capture. Ramps are linear in dB, in 20 ms steps (500 ms down, 1000 ms up by default). Sessions are found again at every break, and an app that starts mid-break is left alone. If someone changes a ducked app's volume during the break, Interlude leaves it where they put it.
+
+Crash safety: what a break is about to change goes in the `duck_state` table first and is removed once restored. At startup, before the scheduler runs, leftover rows are restored (same pid first, then same process name; a volume moved off the duck ramp since counts as the user's and is left alone), then cleared. Quit, sign-out and shutdown restore at once without the ramp, and so does a panic (best effort).
 
 ## Pages
 
@@ -125,9 +131,9 @@ The frontend talks to the backend only through these. Commands are in `app/src/i
 | event | `status` | `Status` | sent on every change; playback progress at most once a second |
 | event | `hello` | `{ name, version }` | sent when a page finishes loading |
 
-`Status` is `{ startedAt, engine, output, schedule }`. `engine` is `{ state: "idle" }` or `{ state: "playing", adId, startedAt, durationMs, positionMs }`; `output` is `{ selected, active, warning }`, where `warning` is set while the chosen device is missing and ads play on the system default. `schedule` is `{ phase, currentBreak, nextBreakAt, reason, paused, pausedUntil, enabledAds }`: `phase` is `idle`, `preBreak`, `playing`, `gap` or `postBreak`, and `reason` says why there's no timer break soon ("Disabled", "No enabled ads", "Paused until 14:30", "Outside active hours"). Commands that fail reject with a message meant for the user.
+`Status` is `{ startedAt, engine, output, schedule, ducking }`. `engine` is `{ state: "idle" }` or `{ state: "playing", adId, startedAt, durationMs, positionMs }`; `output` is `{ selected, active, warning }`, where `warning` is set while the chosen device is missing and ads play on the system default. `schedule` is `{ phase, currentBreak, nextBreakAt, reason, paused, pausedUntil, enabledAds }`: `phase` is `idle`, `preBreak`, `playing`, `gap` or `postBreak`, and `reason` says why there's no timer break soon ("Disabled", "No enabled ads", "Paused until 14:30", "Outside active hours"). `ducking` is `{ mode, state, affected }`: `mode` is `duck`, `pause` or `off`, `state` is `idle`, `ducking`, `ducked` or `restoring`, and `affected` lists `{ name, kind, db }` for each app a break turned down (`kind: "duck"`) or paused. Commands that fail reject with a message meant for the user.
 
-The audio tests that need a real output device are skipped by default; run them with `cargo test -- --ignored` (they make no sound).
+The audio tests that need a real output device are skipped by default; run them with `cargo test -- --ignored` (they make no sound; the ducking one only turns down the test's own silent audio session).
 
 ## Building and releasing
 

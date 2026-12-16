@@ -59,6 +59,16 @@ export interface Status {
   engine: EngineState
   output: OutputState
   schedule: ScheduleStatus
+  ducking: DuckingStatus
+}
+
+export type DuckMode = 'duck' | 'pause' | 'off'
+
+export interface DuckingStatus {
+  mode: DuckMode
+  state: 'idle' | 'ducking' | 'ducked' | 'restoring'
+  /** Apps the current break turned down or paused. */
+  affected: { name: string; kind: 'duck' | 'pause'; db: number | null }[]
 }
 
 export interface TimeRange {

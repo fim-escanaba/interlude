@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::storage::settings::Setting;
 
-/// Settings on the Audio page's output section. Handoff 03 adds ducking.
+/// Settings on the Audio page's output section. Ducking has its own
+/// ([`crate::ducking::DuckingSettings`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AudioSettings {
