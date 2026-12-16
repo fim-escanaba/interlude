@@ -46,6 +46,16 @@ A break is a few ads in a row. The timer plays one every *interval* minutes, cou
 
 Each break: duck other apps → wait for the duck ramp + 250 ms → ads, with the gap between them → restore other apps. Stopping a break still restores them. Every ad played goes in the play log with how it ended (completed, skipped, stopped, failed) and what started it.
 
+## Pages
+
+- **Now Playing**: the ad playing and its progress, the next break or why there isn't one, Play break now, Skip, Stop, Pause (15, 30, 60 minutes or until resumed), and Play this ad.
+- **Ads**: add files with the button or by dropping them on the window, then enable, rename, preview or remove each ad.
+- **Schedule**: on/off, interval, ads per break, gap and active hours per weekday, with a one-line summary.
+- **Audio**: output device, test tone, loudness target and ad trim.
+- **Play Log**: plays by date range, Export CSV.
+
+Errors show as toasts in the corner. A banner on Now Playing and Audio says when ads are playing on a fallback device.
+
 ## Layout
 
 ```

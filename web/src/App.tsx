@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { AppShell } from '@/components/AppShell'
+import { Toaster } from '@/components/ui/sonner'
 import { onEvent } from '@/lib/ipc'
 import { HOME_PATH, NAV_ITEMS } from '@/lib/nav'
 import { Ads } from '@/pages/Ads'
@@ -27,14 +28,17 @@ export default function App() {
   )
 
   return (
-    <Routes>
-      <Route element={<AppShell />}>
-        {NAV_ITEMS.map(({ path }) => {
-          const Page = PAGES[path]
-          return <Route key={path} path={path} element={<Page />} />
-        })}
-      </Route>
-      <Route path="*" element={<Navigate to={HOME_PATH} replace />} />
-    </Routes>
+    <>
+      <Routes>
+        <Route element={<AppShell />}>
+          {NAV_ITEMS.map(({ path }) => {
+            const Page = PAGES[path]
+            return <Route key={path} path={path} element={<Page />} />
+          })}
+        </Route>
+        <Route path="*" element={<Navigate to={HOME_PATH} replace />} />
+      </Routes>
+      <Toaster position="bottom-right" richColors />
+    </>
   )
 }
