@@ -256,6 +256,8 @@ interface Commands {
   mixer_set: [{ settings: MixerSettings }, MixerSettings]
   /** Broadcasts for 2 s. */
   mixer_discover: [Record<string, never>, FoundMixer[]]
+  /** faderDb: null (or −90 and below) is −∞; leave a field out to keep it. */
+  mixer_set_pc_channel: [{ faderDb?: number | null; muted?: boolean }, null]
 }
 
 /** Events: name → payload. */

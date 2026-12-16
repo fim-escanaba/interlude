@@ -73,6 +73,7 @@ pub fn run() {
             ipc::commands::mixer::mixer_get,
             ipc::commands::mixer::mixer_set,
             ipc::commands::mixer::mixer_discover,
+            ipc::commands::mixer::mixer_set_pc_channel,
         ])
         .setup(move |app| {
             let (pool, audio, schedule, enabled_ads, ducking, mixer) = tauri::async_runtime::block_on(async {

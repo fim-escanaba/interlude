@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ChevronDown, Pause, Play, Square, SkipForward, Timer, Volume1 } from 'lucide-react'
 import { Combobox } from '@/components/Combobox'
 import { DeviceWarning } from '@/components/DeviceWarning'
+import { MixerCard } from '@/components/MixerCard'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -26,6 +27,7 @@ export function NowPlaying() {
       <DeviceWarning output={status?.output} />
       <CurrentCard status={status} />
       <NextBreakCard status={status} />
+      <MixerCard mixer={status?.mixer} />
       <Card>
         <CardHeader>
           <CardTitle>Controls</CardTitle>

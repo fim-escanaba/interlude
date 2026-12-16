@@ -94,6 +94,35 @@ async fn writes_reach_the_mixer_and_the_cache() {
 }
 
 #[tokio::test]
+async fn sets_the_pc_channel_fader_and_mute() {
+    let fake = fake_xr12().await;
+    let mixer = start(enabled(fake.host()));
+    let mut status = mixer.status();
+    wait_for(&mut status, "connected", pc_ready).await;
+
+    mixer.set_pc_channel(Some(Some(-10.0)), Some(true)).await.unwrap();
+    let near_half = |c: &super::conn::ChannelStatus| c.fader.is_some_and(|f| (f - 0.5).abs() < 0.001);
+    let s = wait_for(&mut status, "the new fader", |s| s.pc_channel.as_ref().is_some_and(near_half)).await;
+    let pc = s.pc_channel.unwrap();
+    assert_eq!(pc.muted, Some(true));
+    assert!((pc.fader_db.unwrap() + 10.0).abs() < 0.05);
+
+    mixer.set_pc_channel(Some(Some(-120.0)), Some(false)).await.unwrap();
+    mixer.set_pc_channel(Some(None), None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(fake.get("/ch/05/mix/fader"), Some(OscType::Float(0.0)));
+    assert_eq!(fake.get("/ch/05/mix/on"), Some(OscType::Int(1)));
+    let writes: Vec<String> = fake.writes().into_iter().map(|m| m.addr).collect();
+    assert_eq!(writes, ["/ch/05/mix/fader", "/ch/05/mix/on", "/ch/05/mix/fader", "/ch/05/mix/on", "/ch/05/mix/fader"]);
+    let pc = mixer.status().borrow().pc_channel.clone().unwrap();
+    assert_eq!((pc.fader, pc.fader_db), (Some(0.0), None));
+
+    fake.set_silent(true);
+    wait_for(&mut status, "unreachable", |s| s.state == ConnState::Unreachable).await;
+    assert!(mixer.set_pc_channel(None, Some(true)).await.is_err());
+}
+
+#[tokio::test]
 async fn pushes_from_other_clients_update_the_status() {
     let fake = fake_xr12().await;
     let mixer = start(enabled(fake.host()));

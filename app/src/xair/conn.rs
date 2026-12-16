@@ -147,6 +147,23 @@ impl Mixer {
         rx.await.unwrap_or_else(|_| Err("The mixer disconnected.".into()))
     }
 
+    /// Moves the PC channel's fader (`Some(None)` is −∞; at or below −90 dB is
+    /// too) and/or mutes it.
+    pub async fn set_pc_channel(&self, fader_db: Option<Option<f32>>, muted: Option<bool>) -> Result<(), String> {
+        if self.status.borrow().state != ConnState::Connected {
+            return Err(NOT_CONNECTED.into());
+        }
+        let ch = lock(&self.settings).pc_channel;
+        if let Some(db) = fader_db {
+            let db = db.filter(|&db| db > -90.0);
+            self.set(Msg::new(addr::ch_fader(ch), float(level::from_db(db)))).await?;
+        }
+        if let Some(muted) = muted {
+            self.set(Msg::new(addr::ch_on(ch), int(if muted { 0 } else { 1 }))).await?;
+        }
+        Ok(())
+    }
+
     /// Writes one parameter (logged).
     pub async fn set(&self, msg: Msg) -> Result<(), String> {
         let (reply, rx) = oneshot::channel();

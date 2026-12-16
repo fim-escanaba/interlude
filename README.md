@@ -62,7 +62,7 @@ Every OSC address and value map is in `app/src/xair/addr.rs`, with where each ca
 
 ## Pages
 
-- **Now Playing**: the ad playing and its progress, which apps the break turned down or paused, the next break or why there isn't one, Play break now, Skip, Stop, Pause (15, 30, 60 minutes or until resumed), and Play this ad.
+- **Now Playing**: the ad playing and its progress, which apps the break turned down or paused, the mixer's PC channel (connection, fader, mute; a dragged fader is sent at most every 50 ms) when the mixer is on, the next break or why there isn't one, Play break now, Skip, Stop, Pause (15, 30, 60 minutes or until resumed), and Play this ad.
 - **Ads**: add files with the button or by dropping them on the window, then enable, rename, preview or remove each ad.
 - **Schedule**: on/off, interval, ads per break, gap and active hours per weekday, with a one-line summary.
 - **Audio**: output device, test tone, loudness target and ad trim; ducking mode, apps (typed, or picked from the apps using sound now), depth, fade times and a test.
@@ -142,6 +142,7 @@ The frontend talks to the backend only through these. Commands are in `app/src/i
 | command | `mixer_get` | → `MixerSettings` | `{ enabled, host, pcChannel, micChannels, duckBus, expected }`; `expected` is `{ thresholdDb, rangeDb, attackMs, holdMs, releaseMs }` |
 | command | `mixer_set` | `{ settings }` → `MixerSettings` | validates channel and bus numbers against the connected model, saves, reconnects if the host changed |
 | command | `mixer_discover` | → `FoundMixer[]` | broadcasts `/xinfo` for 2 s; `{ ip, name, model, firmware }` per mixer |
+| command | `mixer_set_pc_channel` | `{ faderDb?, muted? }` → `null` | moves the PC channel's fader (dB; `null` or −90 and below is −∞) and/or mutes it; logged; rejected unless connected |
 | event | `ads_progress` | `{ current, total, fileName }` | before each file of an `ads_add` is measured |
 | event | `status` | `Status` | sent on every change; playback progress at most once a second |
 | event | `hello` | `{ name, version }` | sent when a page finishes loading |
