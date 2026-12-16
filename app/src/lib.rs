@@ -1,7 +1,8 @@
 //! Interlude's backend. The logic lives in plain-Rust modules that know nothing
-//! about Tauri (`core`, `storage`, and later `audio`, `scheduler`, `ducking`,
+//! about Tauri (`core`, `storage`, `audio`, and later `scheduler`, `ducking`,
 //! `xair`); `ipc` and `shell` connect them to the window.
 
+pub mod audio;
 pub mod core;
 pub mod ipc;
 pub mod shell;
@@ -10,6 +11,8 @@ pub mod storage;
 use tauri::Manager;
 use tauri::webview::PageLoadEvent;
 
+use crate::audio::engine::Engine;
+use crate::audio::settings::AudioSettings;
 use crate::core::config::Config;
 use crate::core::state::AppState;
 use crate::ipc::events::{self, Hello};
@@ -33,12 +36,22 @@ pub fn run() {
             shell::window::show_main(app);
         }))
         .invoke_handler(tauri::generate_handler![
-            ipc::commands::app_info,
-            ipc::commands::get_status,
+            ipc::commands::app::app_info,
+            ipc::commands::app::status_get,
+            ipc::commands::audio::audio_get,
+            ipc::commands::audio::audio_set,
+            ipc::commands::audio::audio_devices,
+            ipc::commands::audio::audio_test_tone,
         ])
         .setup(move |app| {
-            let pool = tauri::async_runtime::block_on(storage::db::connect(&config.database_path()))?;
-            app.manage(AppState::new(config, pool));
+            let (pool, audio) = tauri::async_runtime::block_on(async {
+                let pool = storage::db::connect(&config.database_path()).await?;
+                let audio: AudioSettings = storage::settings::get(&pool).await?;
+                anyhow::Ok((pool, audio))
+            })?;
+            let engine = Engine::start(audio.device);
+            app.manage(AppState::new(config, pool, engine));
+            ipc::status::spawn_hub(app.handle().clone());
             shell::tray::create(app.handle())?;
             // The window starts hidden (tauri.conf.json), so --minimized never flashes it.
             if !minimized {

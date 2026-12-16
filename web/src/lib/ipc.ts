@@ -13,10 +13,32 @@ export interface AppInfo {
   dataDir: string
 }
 
+export type EngineState =
+  | { state: 'idle' }
+  | { state: 'playing'; adId: number; startedAt: string; durationMs: number; positionMs: number }
+
+export interface OutputState {
+  /** The device chosen in settings; null is the system default. */
+  selected: string | null
+  /** The device actually playing; null when there's none at all. */
+  active: string | null
+  /** Set while the chosen device isn't the one in use. */
+  warning: string | null
+}
+
 /** The live state the Now Playing page shows. Later phases add to it. */
 export interface Status {
   /** When this run of the app started (RFC 3339). */
   startedAt: string
+  engine: EngineState
+  output: OutputState
+}
+
+export interface AudioSettings {
+  /** Friendly name; null is the system default. */
+  device: string | null
+  adTrimDb: number
+  targetLufs: number
 }
 
 export interface Hello {
@@ -27,7 +49,11 @@ export interface Hello {
 /** Commands: name → [arguments, result]. */
 interface Commands {
   app_info: [Record<string, never>, AppInfo]
-  get_status: [Record<string, never>, Status]
+  status_get: [Record<string, never>, Status]
+  audio_get: [Record<string, never>, AudioSettings]
+  audio_set: [{ settings: AudioSettings }, AudioSettings]
+  audio_devices: [Record<string, never>, string[]]
+  audio_test_tone: [Record<string, never>, null]
 }
 
 /** Events: name → payload. */
@@ -68,7 +94,7 @@ export function onEvent<K extends keyof Events>(
 }
 
 /**
- * The current status: fetched once with `get_status`, then kept current from
+ * The current status: fetched once with `status_get`, then kept current from
  * `status` events. Undefined until the first snapshot arrives.
  */
 export function useStatus(): Status | undefined {
@@ -79,7 +105,7 @@ export function useStatus(): Status | undefined {
       live = true
       setStatus(next)
     })
-    command('get_status')
+    command('status_get')
       // An event that arrived first is newer than this snapshot.
       .then((snapshot) => {
         if (!live) setStatus(snapshot)

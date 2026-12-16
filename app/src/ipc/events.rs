@@ -1,6 +1,6 @@
 //! Events the backend sends to the frontend (`listen(name, ...)` in
 //! `web/src/lib/ipc.ts`). Each payload type names its event, so the name and
-//! the shape can't drift apart.
+//! the shape can't drift apart. `status` is in `ipc::status`.
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime};
@@ -42,18 +42,4 @@ impl Default for Hello {
 
 impl Event for Hello {
     const NAME: &'static str = "hello";
-}
-
-/// `status`: the live state the Now Playing page shows. `get_status` returns the
-/// same snapshot; this event is sent whenever it changes. Later phases add the
-/// player, schedule, ducking and mixer state.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Status {
-    /// When this run of the app started (RFC 3339).
-    pub started_at: chrono::DateTime<chrono::Utc>,
-}
-
-impl Event for Status {
-    const NAME: &'static str = "status";
 }

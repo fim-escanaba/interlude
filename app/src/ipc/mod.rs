@@ -2,4 +2,6 @@
 //! README's commands/events table lists them all.
 
 pub mod commands;
+pub mod error;
 pub mod events;
+pub mod status;

@@ -81,14 +81,20 @@ The icon is drawn by `scripts/make-icons.py` (`pip install pillow`). Run it afte
 
 The frontend talks to the backend only through these. Commands are in `app/src/ipc/commands.rs`, events in `app/src/ipc/events.rs`, and both are typed in `web/src/lib/ipc.ts`.
 
-| Kind | Name | Payload / result | Notes |
+| Kind | Name | Arguments → result / payload | Notes |
 | --- | --- | --- | --- |
-| command | `app_info` | `{ name, version, dataDir }` | sidebar footer shows the version |
-| command | `get_status` | `Status` | the snapshot `useStatus()` starts from |
-| event | `status` | `Status` | sent when the status changes |
+| command | `app_info` | → `{ name, version, dataDir }` | sidebar footer shows the version |
+| command | `status_get` | → `Status` | the snapshot `useStatus()` starts from |
+| command | `audio_get` | → `AudioSettings` | `{ device, adTrimDb, targetLufs }`; `device: null` is the system default |
+| command | `audio_set` | `{ settings }` → `AudioSettings` | validates, saves, switches the output device |
+| command | `audio_devices` | → `string[]` | output devices by friendly name |
+| command | `audio_test_tone` | → `null` | 1 s, 1 kHz, −20 dBFS on the output device |
+| event | `status` | `Status` | sent on every change; playback progress at most once a second |
 | event | `hello` | `{ name, version }` | sent when a page finishes loading |
 
-`Status` is `{ startedAt }` for now; later phases add the player, schedule, ducking and mixer state.
+`Status` is `{ startedAt, engine, output }`. `engine` is `{ state: "idle" }` or `{ state: "playing", adId, startedAt, durationMs, positionMs }`; `output` is `{ selected, active, warning }`, where `warning` is set while the chosen device is missing and ads play on the system default. Commands that fail reject with a message meant for the user.
+
+The audio tests that need a real output device are skipped by default; run them with `cargo test -- --ignored` (they make no sound).
 
 ## Building and releasing
 
