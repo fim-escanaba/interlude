@@ -197,6 +197,49 @@ async fn warns_about_unknown_models_and_missing_channels() {
     assert!(s.warning.unwrap().contains("1 to 12"));
 }
 
+/// Loads a check fixture into the fake, as the mixer's own state.
+fn load(fake: &FakeXair, reading: &super::check::Reading, pc: u8, bus: u8) {
+    let f = |v: Option<f32>| OscType::Float(v.unwrap());
+    let i = |v: Option<i32>| OscType::Int(v.unwrap());
+    fake.set(&addr::ch_gate(pc, "on"), i(reading.gate_on));
+    fake.set(&addr::ch_gate(pc, "mode"), i(reading.mode));
+    fake.set(&addr::ch_gate(pc, "keysrc"), i(reading.keysrc));
+    for (p, v) in [("thr", reading.thr), ("range", reading.range), ("attack", reading.attack), ("hold", reading.hold), ("release", reading.release)] {
+        fake.set(&addr::ch_gate(pc, p), f(v));
+    }
+    for mic in &reading.mics {
+        fake.set(&addr::ch_send_level(mic.channel, bus), f(mic.level));
+        fake.set(&addr::ch_send_tap(mic.channel, bus), i(mic.tap));
+    }
+    fake.set(&addr::ch_send_level(pc, bus), f(reading.pc_send));
+    for (out, src) in &reading.aux_outs {
+        fake.set(&addr::aux_out_src(*out), i(*src));
+    }
+}
+
+#[tokio::test]
+async fn ducking_check_reads_the_mixer() {
+    use super::check::{self, Level};
+
+    let fake = fake_xr12().await;
+    load(&fake, &check::tests::all_ok(), 5, 6);
+    let mixer = start(enabled(fake.host()));
+    let mut status = mixer.status();
+    wait_for(&mut status, "connected", pc_ready).await;
+
+    let result = check::run(&mixer).await.unwrap();
+    assert!(!result.apply_available, "writes aren't confirmed on hardware yet");
+    for item in &result.items {
+        assert!(matches!(item.level, Level::Ok | Level::Info), "{item:?}");
+    }
+
+    fake.set(&addr::ch_gate(5, "mode"), OscType::Int(0));
+    fake.set(&addr::ch_send_level(5, 6), OscType::Float(0.75));
+    let result = check::run(&mixer).await.unwrap();
+    let failed: Vec<&str> = result.items.iter().filter(|i| i.level == Level::Fail).map(|i| i.label.as_str()).collect();
+    assert_eq!(failed, ["Ch 05 gate mode", "Ch 05 doesn't send to Bus 6"]);
+}
+
 #[tokio::test]
 async fn discovery_finds_the_mixer() {
     let fake = fake_xr12().await;

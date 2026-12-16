@@ -33,6 +33,12 @@ pub fn ch_name(ch: u8) -> String {
     format!("/ch/{ch:02}/config/name")
 }
 
+/// `/bus/6/config/name`, `,s`. Bus numbers aren't zero-padded on X Air
+/// (`/bus/1/mix/fader` in [CL]).
+pub fn bus_name(bus: u8) -> String {
+    format!("/bus/{bus}/config/name")
+}
+
 /// `/ch/05/mix/fader`, `,f` 0..1 on the [`level`] map (−∞..+10 dB). [CL]
 pub fn ch_fader(ch: u8) -> String {
     format!("/ch/{ch:02}/mix/fader")

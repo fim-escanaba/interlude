@@ -106,6 +106,31 @@ export interface MixerSettings {
   expected: MixerExpected
 }
 
+export type CheckLevel = 'ok' | 'warn' | 'fail' | 'info'
+
+export interface CheckItem {
+  label: string
+  level: CheckLevel
+  actual: string
+  expected: string | null
+  /** Why it matters, when it isn't ok. */
+  note: string | null
+}
+
+export interface DuckingCheck {
+  items: CheckItem[]
+  /** Whether the read mappings are confirmed on a real mixer. */
+  readsConfirmed: boolean
+  /** Whether Apply may run (write mappings confirmed). */
+  applyAvailable: boolean
+}
+
+export interface MixerName {
+  kind: 'channel' | 'bus'
+  number: number
+  name: string | null
+}
+
 /** A mixer that answered discovery. */
 export interface FoundMixer {
   ip: string
@@ -258,6 +283,9 @@ interface Commands {
   mixer_discover: [Record<string, never>, FoundMixer[]]
   /** faderDb: null (or −90 and below) is −∞; leave a field out to keep it. */
   mixer_set_pc_channel: [{ faderDb?: number | null; muted?: boolean }, null]
+  mixer_ducking_check: [Record<string, never>, DuckingCheck]
+  /** Names for channel and bus numbers; null where the mixer didn't answer. */
+  mixer_names: [{ channels: number[]; buses: number[] }, MixerName[]]
 }
 
 /** Events: name → payload. */

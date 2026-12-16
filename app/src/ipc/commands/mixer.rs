@@ -5,7 +5,7 @@ use tauri::State;
 use crate::core::state::AppState;
 use crate::ipc::error::CommandResult;
 use crate::storage::settings;
-use crate::xair::{self, Found, MixerSettings};
+use crate::xair::{self, Found, MixerSettings, addr, check};
 
 /// `mixer_get`: the mixer settings.
 #[tauri::command]
@@ -48,4 +48,42 @@ pub async fn mixer_set_pc_channel(
         Some(v) => Some(Some(v.as_f64().ok_or("The fader level must be a number.")? as f32)),
     };
     Ok(state.mixer.set_pc_channel(fader_db, muted).await?)
+}
+
+/// `mixer_ducking_check`: reads the PC channel's gate and the sends, and
+/// returns the checklist.
+#[tauri::command]
+pub async fn mixer_ducking_check(state: State<'_, AppState>) -> CommandResult<check::DuckingCheck> {
+    Ok(check::run(&state.mixer).await?)
+}
+
+/// A channel or bus name, as the mixer has it.
+#[derive(serde::Serialize)]
+pub struct NameView {
+    kind: &'static str,
+    number: u8,
+    name: Option<String>,
+}
+
+/// `mixer_names`: the mixer's names for channels and buses, so the Mixer page
+/// can show "05 · PC" beside the numbers. Unanswered names are `null`.
+#[tauri::command]
+pub async fn mixer_names(state: State<'_, AppState>, channels: Vec<u8>, buses: Vec<u8>) -> CommandResult<Vec<NameView>> {
+    let model = state.mixer.model();
+    let mut handles = Vec::new();
+    let wanted = channels
+        .into_iter()
+        .filter(|c| (1..=model.channels).contains(c))
+        .map(|c| ("channel", c, addr::ch_name(c)))
+        .chain(buses.into_iter().filter(|b| (1..=model.buses).contains(b)).map(|b| ("bus", b, addr::bus_name(b))));
+    for (kind, number, address) in wanted {
+        let mixer = state.mixer.clone();
+        handles.push((kind, number, tokio::spawn(async move { mixer.get(address).await.ok() })));
+    }
+    let mut names = Vec::new();
+    for (kind, number, handle) in handles {
+        let name = handle.await.ok().flatten().and_then(|m| m.string(0).map(str::to_string));
+        names.push(NameView { kind, number, name });
+    }
+    Ok(names)
 }

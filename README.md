@@ -58,6 +58,8 @@ Crash safety: what a break is about to change goes in the `duck_state` table fir
 
 Optional, off by default: Interlude can connect to a Behringer X Air (XR12, XR16, XR18, X18) or Midas MR mixer over OSC (UDP 10024) to show and set the PC feed channel and check the mixer-side duck. Turned off, it sends nothing at all. One task owns the connection: it asks `/xinfo` (three tries, 2 s each, then "unreachable", retried with backoff up to 30 s), subscribes to changes made elsewhere with `/xremote` every 8 s, and polls `/xinfo` and the PC channel's name, fader and mute every 5 s. A missing mixer only changes its status; breaks play regardless.
 
+The ducking check reads the PC channel's gate and the sends and lists, each as ok, warn or fail with the value read: the gate is on, in DUCK mode, keyed from the duck bus; threshold and range within ±3 dB of expected (times shown for information); each mic sends at least −1 dB post-fader to the duck bus (pre-fader warns: the mic would duck even when faded down); the PC channel doesn't send to the duck bus (it would duck itself); and the duck bus isn't on a physical aux out (warn).
+
 Every OSC address and value map is in `app/src/xair/addr.rs`, with where each came from. **None is confirmed on a real mixer yet** (`READS_CONFIRMED`, `WRITES_CONFIRMED`). Tests run against a fake X Air (`app/src/xair/fake.rs`). `RUST_LOG=interlude_lib::xair=trace` logs every message in and out.
 
 ## Pages
@@ -66,6 +68,7 @@ Every OSC address and value map is in `app/src/xair/addr.rs`, with where each ca
 - **Ads**: add files with the button or by dropping them on the window, then enable, rename, preview or remove each ad.
 - **Schedule**: on/off, interval, ads per break, gap and active hours per weekday, with a one-line summary.
 - **Audio**: output device, test tone, loudness target and ad trim; ducking mode, apps (typed, or picked from the apps using sound now), depth, fade times and a test.
+- **Mixer**: on/off, address (typed or found with Discover), model, name and firmware, the PC, mic and duck bus numbers with the mixer's names beside them, the expected gate settings, and the ducking check with Re-run.
 - **Play Log**: plays by date range, Export CSV.
 
 Errors show as toasts in the corner. A banner on Now Playing and Audio says when ads are playing on a fallback device.
@@ -143,6 +146,8 @@ The frontend talks to the backend only through these. Commands are in `app/src/i
 | command | `mixer_set` | `{ settings }` → `MixerSettings` | validates channel and bus numbers against the connected model, saves, reconnects if the host changed |
 | command | `mixer_discover` | → `FoundMixer[]` | broadcasts `/xinfo` for 2 s; `{ ip, name, model, firmware }` per mixer |
 | command | `mixer_set_pc_channel` | `{ faderDb?, muted? }` → `null` | moves the PC channel's fader (dB; `null` or −90 and below is −∞) and/or mutes it; logged; rejected unless connected |
+| command | `mixer_ducking_check` | → `DuckingCheck` | `{ items, readsConfirmed, applyAvailable }`; each item is `{ label, level, actual, expected, note }` with `level` `ok`, `warn`, `fail` or `info`; rejected unless connected |
+| command | `mixer_names` | `{ channels, buses }` → `MixerName[]` | `{ kind, number, name }` as the mixer names them; `name: null` where it didn't answer |
 | event | `ads_progress` | `{ current, total, fileName }` | before each file of an `ads_add` is measured |
 | event | `status` | `Status` | sent on every change; playback progress at most once a second |
 | event | `hello` | `{ name, version }` | sent when a page finishes loading |
