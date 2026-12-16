@@ -1,10 +1,17 @@
 //! Windows' per-app audio sessions (Core Audio), the same levels the Volume
-//! Mixer shows. Everything here lives on the ducking thread, which joins the
-//! COM multithreaded apartment once and keeps every interface it gets.
+//! Mixer shows, and media controls (`GlobalSystemMediaTransportControls`), what
+//! the media keys and the volume flyout use. Everything here lives on the
+//! ducking thread, which joins the COM multithreaded apartment once and keeps
+//! every interface it gets. Blocking on WinRT async calls is fine there.
 
 use std::path::Path;
 
 use anyhow::Context;
+use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSession as MediaControls,
+    GlobalSystemMediaTransportControlsSessionManager as MediaManager,
+    GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
+};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{CloseHandle, S_OK};
 use windows::Win32::Media::Audio::{
@@ -17,10 +24,12 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{Interface, PWSTR};
 
-use super::system::{AudioSession, AudioSystem, SessionInfo};
+use super::system::{AudioSession, AudioSystem, MediaSession, Playback, SessionInfo};
 
 pub struct WindowsAudio {
     enumerator: IMMDeviceEnumerator,
+    /// Asked for on first use, and again after a failure.
+    media: Option<MediaManager>,
 }
 
 impl WindowsAudio {
@@ -29,7 +38,7 @@ impl WindowsAudio {
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok().context("CoInitializeEx")?;
             let enumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).context("MMDeviceEnumerator")?;
-            Ok(Self { enumerator })
+            Ok(Self { enumerator, media: None })
         }
     }
 }
@@ -54,8 +63,67 @@ impl AudioSession for WindowsSession {
     }
 }
 
+pub struct WindowsMedia {
+    app_id: String,
+    controls: MediaControls,
+}
+
+impl MediaSession for WindowsMedia {
+    fn app_id(&self) -> &str {
+        &self.app_id
+    }
+
+    fn playback(&self) -> anyhow::Result<Playback> {
+        let status = self.controls.GetPlaybackInfo()?.PlaybackStatus()?;
+        Ok(match status {
+            Status::Playing => Playback::Playing,
+            Status::Paused => Playback::Paused,
+            _ => Playback::Other,
+        })
+    }
+
+    fn track(&self) -> Option<String> {
+        let props = self.controls.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+        Some(format!("{} – {}", props.Artist().ok()?, props.Title().ok()?))
+    }
+
+    fn pause(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.controls.TryPauseAsync()?.join()?, "{} refused to pause", self.app_id);
+        Ok(())
+    }
+
+    fn play(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.controls.TryPlayAsync()?.join()?, "{} refused to play", self.app_id);
+        Ok(())
+    }
+}
+
+impl WindowsAudio {
+    fn media_manager(&mut self) -> anyhow::Result<MediaManager> {
+        if let Some(manager) = &self.media {
+            return Ok(manager.clone());
+        }
+        let manager = MediaManager::RequestAsync()?.join()?;
+        self.media = Some(manager.clone());
+        Ok(manager)
+    }
+}
+
 impl AudioSystem for WindowsAudio {
     type Session = WindowsSession;
+    type Media = WindowsMedia;
+
+    fn media_sessions(&mut self) -> anyhow::Result<Vec<WindowsMedia>> {
+        let manager = self.media_manager();
+        let sessions = manager.and_then(|m| Ok(m.GetSessions()?)).inspect_err(|_| self.media = None)?;
+        let mut found = Vec::new();
+        for i in 0..sessions.Size()? {
+            let Ok(controls) = sessions.GetAt(i) else { continue };
+            let Ok(app_id) = controls.SourceAppUserModelId() else { continue };
+            found.push(WindowsMedia { app_id: app_id.to_string(), controls });
+        }
+        Ok(found)
+    }
 
     fn sessions(&mut self) -> anyhow::Result<Vec<WindowsSession>> {
         let mut found = Vec::new();
@@ -169,5 +237,19 @@ mod tests {
         .join()
         .unwrap();
         drop(player);
+    }
+
+    /// Lists media sessions and what they're playing. Changes nothing.
+    #[test]
+    #[ignore = "needs Windows"]
+    fn lists_media_sessions() {
+        std::thread::spawn(|| {
+            let mut audio = WindowsAudio::new().unwrap();
+            for m in audio.media_sessions().unwrap() {
+                println!("{} {:?} {:?}", m.app_id(), m.playback().unwrap(), m.track());
+            }
+        })
+        .join()
+        .unwrap();
     }
 }

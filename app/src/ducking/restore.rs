@@ -75,6 +75,53 @@ pub fn plan(rows: &[Row], sessions: &[LiveSession]) -> Vec<Planned> {
         .collect()
 }
 
+/// A media session running now, as the resume plan sees it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveMedia {
+    pub app_id: String,
+    pub paused: bool,
+}
+
+/// What to do about one leftover pause row.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Resume {
+    /// Press play on media session `session` (an index into the live ones).
+    Play { session: usize },
+    /// It's running but not paused (someone pressed play, or it stopped).
+    NotPaused,
+    NotRunning,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlannedResume {
+    pub row_id: i64,
+    pub app_id: String,
+    pub resume: Resume,
+}
+
+/// One step per pause row (duck rows are skipped): play the matching media
+/// session (by app id, ignoring case) if it's still paused. Each session is
+/// taken once.
+pub fn plan_resume(rows: &[Row], media: &[LiveMedia]) -> Vec<PlannedResume> {
+    let mut taken = vec![false; media.len()];
+    rows.iter()
+        .filter(|row| row.mode == RowMode::Pause)
+        .map(|row| {
+            let app_id = row.smtc_app_id.clone().unwrap_or_else(|| row.process_name.clone());
+            let matching: Vec<usize> =
+                (0..media.len()).filter(|&i| !taken[i] && media[i].app_id.eq_ignore_ascii_case(&app_id)).collect();
+            let resume = match matching.iter().find(|&&i| media[i].paused).or(matching.first()).copied() {
+                None => Resume::NotRunning,
+                Some(i) => {
+                    taken[i] = true;
+                    if media[i].paused { Resume::Play { session: i } } else { Resume::NotPaused }
+                }
+            };
+            PlannedResume { row_id: row.id, app_id, resume }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,5 +224,46 @@ mod tests {
         let mut bad = row(2, "Spotify.exe", None, 0.0, 0.0);
         bad.original_volume = None;
         assert_eq!(steps(&[pause, bad], &[]), [Step::Invalid]);
+    }
+
+    fn pause_row(id: i64, app_id: &str) -> Row {
+        Row {
+            id,
+            mode: RowMode::Pause,
+            process_name: app_id.into(),
+            pid: None,
+            smtc_app_id: Some(app_id.into()),
+            original_volume: None,
+            set_volume: None,
+        }
+    }
+
+    fn media(app_id: &str, paused: bool) -> LiveMedia {
+        LiveMedia { app_id: app_id.into(), paused }
+    }
+
+    fn resumes(rows: &[Row], live: &[LiveMedia]) -> Vec<Resume> {
+        plan_resume(rows, live).into_iter().map(|p| p.resume).collect()
+    }
+
+    #[test]
+    fn resumes_paused_sessions_of_the_same_app() {
+        let live = [media("chrome", true), media("spotify.exe", true)];
+        assert_eq!(resumes(&[pause_row(1, "Spotify.exe")], &live), [Resume::Play { session: 1 }]);
+    }
+
+    #[test]
+    fn leaves_playing_and_missing_apps() {
+        let live = [media("Spotify.exe", false)];
+        assert_eq!(
+            resumes(&[pause_row(1, "Spotify.exe"), pause_row(2, "vlc.exe")], &live),
+            [Resume::NotPaused, Resume::NotRunning]
+        );
+    }
+
+    #[test]
+    fn resume_skips_duck_rows() {
+        let live = [media("Spotify.exe", true)];
+        assert!(resumes(&[row(1, "Spotify.exe", Some(1), 0.9, 0.16)], &live).is_empty());
     }
 }

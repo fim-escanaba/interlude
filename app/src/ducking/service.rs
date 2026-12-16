@@ -7,11 +7,11 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 use tokio::sync::{OwnedMutexGuard, oneshot, watch};
 
-use super::restore::Step;
+use super::restore::{Resume, Step};
 use super::settings::{DuckMode, DuckingSettings};
 use super::store::{self, NewRow, RowMode};
 use super::system::AudioSystem;
-use super::worker::{self, Cmd, Outcome};
+use super::worker::{self, Cmd, Outcome, PauseFound};
 use super::{Ducker, DuckingStatus, ramp};
 
 /// How long a ducking test holds the duck.
@@ -126,14 +126,59 @@ impl Ducking {
         Ok(views)
     }
 
-    /// Ducks the targets: finds them, records them, then starts the ramp.
-    /// Returns how many sessions it's turning down.
+    /// Ducks or pauses the targets: finds them, records them, then changes
+    /// them. Returns how many sessions it's turning down or pausing.
     async fn begin(&self, busy: OwnedMutexGuard<()>) -> Result<usize, String> {
         let settings = self.settings();
         *lock(&self.inner.ramp) = Duration::ZERO;
         if settings.mode == DuckMode::Off || settings.targets.is_empty() {
             return Ok(0);
         }
+        if settings.mode == DuckMode::Pause {
+            match self.ask(|reply| Cmd::PreparePause { targets: settings.targets.clone(), reply }).await {
+                Some(Ok(PauseFound { matched, playing })) if matched > 0 => {
+                    if playing.is_empty() {
+                        tracing::debug!("no target app is playing; nothing to pause");
+                        return Ok(0);
+                    }
+                    return self.pause(busy, &settings, playing).await;
+                }
+                Some(Ok(_)) => tracing::info!("no target app has media controls; ducking this break instead"),
+                Some(Err(err)) => tracing::info!(%err, "media controls unavailable; ducking this break instead"),
+                None => return Err("The ducking thread stopped.".into()),
+            }
+        }
+        self.duck_volumes(busy, &settings).await
+    }
+
+    async fn pause(&self, busy: OwnedMutexGuard<()>, settings: &DuckingSettings, playing: Vec<String>) -> Result<usize, String> {
+        let rows: Vec<NewRow> = playing
+            .iter()
+            .map(|app_id| NewRow {
+                mode: RowMode::Pause,
+                process_name: app_id.clone(),
+                pid: None,
+                smtc_app_id: Some(app_id.clone()),
+                original_volume: None,
+                set_volume: None,
+            })
+            .collect();
+        let ids = self.record(&rows).await?;
+        let _ = self.inner.tx.send(Cmd::Pause);
+        *lock(&self.inner.active) = Some(Active { rows: ids, ramp_up_ms: settings.ramp_up_ms, _busy: busy });
+        tracing::info!(apps = ?playing, "pausing");
+        Ok(playing.len())
+    }
+
+    /// Records changes before making them; if that fails nothing is changed.
+    async fn record(&self, rows: &[NewRow]) -> Result<Vec<i64>, String> {
+        store::insert(&self.inner.pool, rows).await.map_err(|err| {
+            let _ = self.inner.tx.send(Cmd::Release);
+            format!("Couldn't record what the break changes, so nothing was changed: {err}")
+        })
+    }
+
+    async fn duck_volumes(&self, busy: OwnedMutexGuard<()>, settings: &DuckingSettings) -> Result<usize, String> {
         let found = self
             .ask(|reply| Cmd::Prepare { targets: settings.targets.clone(), reply })
             .await
@@ -154,14 +199,7 @@ impl Ducking {
                 set_volume: Some(f.volume * factor),
             })
             .collect();
-        // Recorded before anything changes, or not changed at all.
-        let ids = match store::insert(&self.inner.pool, &rows).await {
-            Ok(ids) => ids,
-            Err(err) => {
-                let _ = self.inner.tx.send(Cmd::Release);
-                return Err(format!("Couldn't record the duck, so nothing was turned down: {err}"));
-            }
-        };
+        let ids = self.record(&rows).await?;
         let _ = self.inner.tx.send(Cmd::Duck { duck_db: settings.duck_db, ramp_ms: settings.ramp_down_ms });
         *lock(&self.inner.ramp) = Duration::from_millis(u64::from(settings.ramp_down_ms));
         *lock(&self.inner.active) = Some(Active { rows: ids, ramp_up_ms: settings.ramp_up_ms, _busy: busy });
@@ -191,11 +229,11 @@ impl Ducking {
         };
         match self.settings().mode {
             DuckMode::Off => return Err("Ducking is off.".into()),
-            _ if self.settings().targets.is_empty() => return Err("Add an app to duck first.".into()),
+            _ if self.settings().targets.is_empty() => return Err("Add an app first.".into()),
             _ => {}
         }
         if self.begin(busy).await? == 0 {
-            return Err("None of the apps to duck are making sound right now.".into());
+            return Err("None of the apps are playing right now.".into());
         }
         tokio::time::sleep(self.ramp() + TEST_HOLD).await;
         self.end().await;
@@ -211,8 +249,18 @@ impl Ducking {
         };
         tracing::info!(rows = rows.len(), "the last run ended mid-break; restoring other apps");
         match self.ask(|reply| Cmd::RestoreLeftovers { rows, reply }).await {
-            Some(Ok(planned)) => {
-                for p in planned {
+            Some(Ok(leftovers)) => {
+                for p in leftovers.resumes {
+                    match p.resume {
+                        Resume::Play { .. } => tracing::info!(app = p.app_id, "resumed"),
+                        Resume::NotPaused => tracing::info!(app = p.app_id, "not paused any more; left alone"),
+                        Resume::NotRunning => tracing::info!(app = p.app_id, "not running; nothing to resume"),
+                    }
+                }
+                if let Some(err) = leftovers.media_error {
+                    tracing::warn!(%err, "media controls unavailable; couldn't resume paused apps");
+                }
+                for p in leftovers.volumes {
                     match p.step {
                         Step::SetVolume { volume, .. } => tracing::info!(app = p.process_name, volume, "restored volume"),
                         Step::AlreadyRestored { .. } => tracing::info!(app = p.process_name, "volume was already back"),
@@ -262,6 +310,8 @@ fn log_outcomes(outcomes: &[Outcome]) {
                 tracing::info!(app = process_name, volume, "volume changed during the break; left as is")
             }
             Outcome::Gone { process_name, error } => tracing::info!(app = process_name, error, "session gone"),
+            Outcome::Resumed { app_id } => tracing::info!(app = app_id, "resumed"),
+            Outcome::NotResumed { app_id, why } => tracing::info!(app = app_id, why, "left as is"),
         }
     }
 }

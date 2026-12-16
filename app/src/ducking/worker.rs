@@ -1,6 +1,7 @@
 //! The ducking thread. It owns the audio system and every session it finds,
 //! runs the volume ramps in [`STEP`] ticks, and takes commands over a channel,
-//! so a restore can cut into a ramp that's still going down.
+//! so a restore can cut into a ramp that's still going down. It also pauses
+//! and resumes media sessions for pause mode.
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -9,9 +10,9 @@ use std::time::Instant;
 use tokio::sync::{oneshot, watch};
 
 use super::ramp::{self, STEP};
-use super::restore::{self, LiveSession, Planned, Step};
-use super::store::Row;
-use super::system::{AudioSession, AudioSystem, SessionInfo};
+use super::restore::{self, LiveMedia, LiveSession, Planned, PlannedResume, Resume, Step};
+use super::store::{Row, RowMode};
+use super::system::{AudioSession, AudioSystem, MediaSession, Playback, SessionInfo};
 use super::{Affected, AffectedKind, DuckState, DuckingStatus};
 
 /// A target session found at the start of a break.
@@ -22,6 +23,24 @@ pub struct Found {
     pub volume: f32,
 }
 
+/// What pause mode found at the start of a break.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PauseFound {
+    /// Media sessions of the target apps, playing or not.
+    pub matched: usize,
+    /// The app ids of those playing, which it's holding to pause.
+    pub playing: Vec<String>,
+}
+
+/// Leftover rows, undone.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Leftovers {
+    pub volumes: Vec<Planned>,
+    pub resumes: Vec<PlannedResume>,
+    /// Why media sessions couldn't be checked, if they couldn't.
+    pub media_error: Option<String>,
+}
+
 /// How restoring one session went.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
@@ -30,11 +49,19 @@ pub enum Outcome {
     LeftAlone { process_name: String, volume: f32 },
     /// It went away or stopped answering.
     Gone { process_name: String, error: String },
+    /// A paused media session, played again.
+    Resumed { app_id: String },
+    /// A paused media session left as it is (playing again, new track, stopped).
+    NotResumed { app_id: String, why: String },
 }
 
 pub enum Cmd {
     /// Finds the target sessions and holds them, changing nothing.
     Prepare { targets: Vec<String>, reply: oneshot::Sender<Result<Vec<Found>, String>> },
+    /// Finds the target apps' playing media sessions and holds them.
+    PreparePause { targets: Vec<String>, reply: oneshot::Sender<Result<PauseFound, String>> },
+    /// Pauses the held media sessions.
+    Pause,
     /// Lets go of prepared sessions without touching them.
     Release,
     /// Ramps the prepared sessions down.
@@ -46,7 +73,7 @@ pub enum Cmd {
     /// Every session with its volume.
     Sessions { reply: oneshot::Sender<Result<Vec<(SessionInfo, f32)>, String>> },
     /// Undoes rows a crash left behind.
-    RestoreLeftovers { rows: Vec<Row>, reply: oneshot::Sender<Result<Vec<Planned>, String>> },
+    RestoreLeftovers { rows: Vec<Row>, reply: oneshot::Sender<Result<Leftovers, String>> },
 }
 
 struct Held<S> {
@@ -108,6 +135,30 @@ impl<S: AudioSession> Held<S> {
     }
 }
 
+/// A media session pause mode paused, and what it was playing.
+struct PausedMedia<M> {
+    session: M,
+    track: Option<String>,
+}
+
+impl<M: MediaSession> PausedMedia<M> {
+    /// Plays it again if it's still paused on the same track.
+    fn resume(&self) -> Outcome {
+        let app_id = self.session.app_id().to_string();
+        let why = |why: &str| Outcome::NotResumed { app_id: app_id.clone(), why: why.into() };
+        match self.session.playback() {
+            Ok(Playback::Paused) if self.session.track() != self.track => why("the track changed"),
+            Ok(Playback::Paused) => match self.session.play() {
+                Ok(()) => Outcome::Resumed { app_id },
+                Err(err) => Outcome::Gone { process_name: app_id, error: err.to_string() },
+            },
+            Ok(Playback::Playing) => why("already playing"),
+            Ok(Playback::Other) => why("stopped"),
+            Err(err) => Outcome::Gone { process_name: app_id, error: err.to_string() },
+        }
+    }
+}
+
 #[derive(Default)]
 enum Phase {
     #[default]
@@ -121,6 +172,10 @@ enum Phase {
 struct Worker<A: AudioSystem> {
     system: Result<A, String>,
     held: Vec<Held<A::Session>>,
+    /// Media sessions held by pause mode.
+    media: Vec<PausedMedia<A::Media>>,
+    /// Outcomes of media resumed by a restore whose ramp is still running.
+    resumed: Vec<Outcome>,
     phase: Phase,
     status: watch::Sender<DuckingStatus>,
 }
@@ -139,7 +194,7 @@ where
                 tracing::error!(%err, "couldn't open Windows audio sessions; ducking is off");
                 err.to_string()
             });
-            Worker { system, held: Vec::new(), phase: Phase::Idle, status }.run(rx);
+            Worker { system, held: Vec::new(), media: Vec::new(), resumed: Vec::new(), phase: Phase::Idle, status }.run(rx);
         })
         .expect("couldn't start the ducking thread");
     tx
@@ -184,11 +239,30 @@ impl<A: AudioSystem> Worker<A> {
     fn handle(&mut self, cmd: Cmd) -> bool {
         match cmd {
             Cmd::Prepare { targets, reply } => {
-                if !matches!(self.phase, Phase::Idle) {
+                if !matches!(self.phase, Phase::Idle) || !self.media.is_empty() {
                     tracing::warn!("ducking again before the last break was restored");
                     self.restore_now();
                 }
                 let _ = reply.send(self.prepare(&targets));
+                false
+            }
+            Cmd::PreparePause { targets, reply } => {
+                if !matches!(self.phase, Phase::Idle) || !self.media.is_empty() {
+                    tracing::warn!("pausing again before the last break was restored");
+                    self.restore_now();
+                }
+                let _ = reply.send(self.prepare_pause(&targets));
+                false
+            }
+            Cmd::Pause => {
+                self.media.retain(|m| match m.session.pause() {
+                    Ok(()) => true,
+                    Err(err) => {
+                        tracing::warn!(app = m.session.app_id(), %err, "couldn't pause");
+                        false
+                    }
+                });
+                self.publish(DuckState::Ducked, None);
                 false
             }
             Cmd::Release => {
@@ -196,6 +270,7 @@ impl<A: AudioSystem> Worker<A> {
                     self.held.clear();
                     self.phase = Phase::Idle;
                 }
+                self.media.clear();
                 false
             }
             Cmd::Duck { duck_db, ramp_ms } => {
@@ -210,10 +285,11 @@ impl<A: AudioSystem> Worker<A> {
                 true
             }
             Cmd::Restore { ramp_ms, reply } => {
+                // Media first: pressing play is instant, the volume ramp isn't.
+                self.resumed = self.media.drain(..).map(|m| m.resume()).collect();
                 if matches!(self.phase, Phase::Idle | Phase::Prepared) {
                     self.held.clear();
-                    self.phase = Phase::Idle;
-                    let _ = reply.send(Vec::new());
+                    let _ = reply.send(self.finish());
                     return false;
                 }
                 for h in self.held.iter_mut().filter(|h| !h.settled()) {
@@ -260,6 +336,28 @@ impl<A: AudioSystem> Worker<A> {
             .collect())
     }
 
+    fn prepare_pause(&mut self, targets: &[String]) -> Result<PauseFound, String> {
+        let system = self.system.as_mut().map_err(|e| e.clone())?;
+        let sessions = system.media_sessions().map_err(|e| e.to_string())?;
+        for s in &sessions {
+            // So other apps' ids can be found and added as targets.
+            tracing::debug!(app_id = s.app_id(), playback = ?s.playback().ok(), "media session");
+        }
+        let mut found = PauseFound::default();
+        for session in sessions {
+            if !targets.iter().any(|t| t.eq_ignore_ascii_case(session.app_id())) {
+                continue;
+            }
+            found.matched += 1;
+            if matches!(session.playback(), Ok(Playback::Playing)) {
+                found.playing.push(session.app_id().to_string());
+                let track = session.track();
+                self.media.push(PausedMedia { session, track });
+            }
+        }
+        Ok(found)
+    }
+
     /// One ramp tick: every session with steps left moves one step, unless
     /// someone else changed it.
     fn step(&mut self) {
@@ -292,6 +390,8 @@ impl<A: AudioSystem> Worker<A> {
     /// Puts every held session back at its original volume now, unless
     /// someone changed it.
     fn restore_now(&mut self) -> Vec<Outcome> {
+        let resumed: Vec<Outcome> = self.media.drain(..).map(|m| m.resume()).collect();
+        self.resumed.extend(resumed);
         for h in self.held.iter_mut().filter(|h| !h.settled()) {
             h.plan.clear();
             if h.still_ours() {
@@ -299,15 +399,17 @@ impl<A: AudioSystem> Worker<A> {
                 h.set(original);
             }
         }
+        let waiting = std::mem::take(&mut self.phase);
         let outcomes = self.finish();
-        if let Phase::Restoring(Some(reply)) = std::mem::take(&mut self.phase) {
+        if let Phase::Restoring(Some(reply)) = waiting {
             let _ = reply.send(outcomes.clone());
         }
         outcomes
     }
 
     fn finish(&mut self) -> Vec<Outcome> {
-        let outcomes = self.held.drain(..).map(|h| h.outcome()).collect();
+        let mut outcomes = std::mem::take(&mut self.resumed);
+        outcomes.extend(self.held.drain(..).map(|h| h.outcome()));
         self.phase = Phase::Idle;
         self.publish(DuckState::Idle, None);
         outcomes
@@ -319,6 +421,11 @@ impl<A: AudioSystem> Worker<A> {
             for h in &self.held {
                 if !affected.iter().any(|a| a.name.eq_ignore_ascii_case(h.name())) {
                     affected.push(Affected { name: h.name().to_string(), kind: AffectedKind::Duck, db });
+                }
+            }
+            for m in &self.media {
+                if !affected.iter().any(|a| a.name.eq_ignore_ascii_case(m.session.app_id())) {
+                    affected.push(Affected { name: m.session.app_id().to_string(), kind: AffectedKind::Pause, db: None });
                 }
             }
         }
@@ -337,7 +444,7 @@ impl<A: AudioSystem> Worker<A> {
             .collect())
     }
 
-    fn restore_leftovers(&mut self, rows: &[Row]) -> Result<Vec<Planned>, String> {
+    fn restore_leftovers(&mut self, rows: &[Row]) -> Result<Leftovers, String> {
         let system = self.system.as_mut().map_err(|e| e.clone())?;
         let sessions = system.sessions().map_err(|e| e.to_string())?;
         let mut live = Vec::new();
@@ -348,15 +455,39 @@ impl<A: AudioSystem> Worker<A> {
                 handles.push(s);
             }
         }
-        let planned = restore::plan(rows, &live);
-        for p in &planned {
+        let volumes = restore::plan(rows, &live);
+        for p in &volumes {
             if let Step::SetVolume { session, volume } = p.step
                 && let Err(err) = handles[session].set_volume(volume)
             {
                 tracing::warn!(app = p.process_name, %err, "couldn't restore volume");
             }
         }
-        Ok(planned)
+
+        let mut leftovers = Leftovers { volumes, ..Default::default() };
+        if rows.iter().any(|r| r.mode == RowMode::Pause) {
+            match system.media_sessions() {
+                Err(err) => leftovers.media_error = Some(err.to_string()),
+                Ok(media) => {
+                    let live: Vec<LiveMedia> = media
+                        .iter()
+                        .map(|m| LiveMedia {
+                            app_id: m.app_id().to_string(),
+                            paused: matches!(m.playback(), Ok(Playback::Paused)),
+                        })
+                        .collect();
+                    leftovers.resumes = restore::plan_resume(rows, &live);
+                    for p in &leftovers.resumes {
+                        if let Resume::Play { session } = p.resume
+                            && let Err(err) = media[session].play()
+                        {
+                            tracing::warn!(app = p.app_id, %err, "couldn't resume");
+                        }
+                    }
+                }
+            }
+        }
+        Ok(leftovers)
     }
 }
 
@@ -367,7 +498,6 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::ducking::store::RowMode;
 
     /// Sessions whose volumes live in a shared table, so a test can play the
     /// user and move one mid-ramp. Shared through the channel, so `Send`.
@@ -415,10 +545,80 @@ mod tests {
         }
     }
 
-    struct FakeAudio(Volumes);
+    /// Media sessions: app id, playback, track, and every call made.
+    #[derive(Clone, Default)]
+    struct Media(std::sync::Arc<std::sync::Mutex<Vec<MediaEntry>>>);
+
+    struct MediaEntry {
+        app_id: String,
+        playback: Playback,
+        track: String,
+        calls: Vec<&'static str>,
+    }
+
+    impl Media {
+        fn add(&self, app_id: &str, playback: Playback) {
+            let entry = MediaEntry { app_id: app_id.into(), playback, track: "a".into(), calls: Vec::new() };
+            self.0.lock().unwrap().push(entry);
+        }
+        fn set(&self, i: usize, playback: Playback, track: &str) {
+            let mut all = self.0.lock().unwrap();
+            all[i].playback = playback;
+            all[i].track = track.into();
+        }
+        fn calls(&self, i: usize) -> Vec<&'static str> {
+            self.0.lock().unwrap()[i].calls.clone()
+        }
+        fn playback(&self, i: usize) -> Playback {
+            self.0.lock().unwrap()[i].playback
+        }
+    }
+
+    struct FakeMedia {
+        index: usize,
+        app_id: String,
+        media: Media,
+    }
+
+    impl MediaSession for FakeMedia {
+        fn app_id(&self) -> &str {
+            &self.app_id
+        }
+        fn playback(&self) -> anyhow::Result<Playback> {
+            Ok(self.media.playback(self.index))
+        }
+        fn track(&self) -> Option<String> {
+            Some(self.media.0.lock().unwrap()[self.index].track.clone())
+        }
+        fn pause(&self) -> anyhow::Result<()> {
+            let mut all = self.media.0.lock().unwrap();
+            all[self.index].playback = Playback::Paused;
+            all[self.index].calls.push("pause");
+            Ok(())
+        }
+        fn play(&self) -> anyhow::Result<()> {
+            let mut all = self.media.0.lock().unwrap();
+            all[self.index].playback = Playback::Playing;
+            all[self.index].calls.push("play");
+            Ok(())
+        }
+    }
+
+    struct FakeAudio(Volumes, Option<Media>);
 
     impl AudioSystem for FakeAudio {
         type Session = FakeSession;
+        type Media = FakeMedia;
+
+        fn media_sessions(&mut self) -> anyhow::Result<Vec<FakeMedia>> {
+            let Some(media) = &self.1 else { anyhow::bail!("no media controls") };
+            let all = media.0.lock().unwrap();
+            Ok(all
+                .iter()
+                .enumerate()
+                .map(|(index, e)| FakeMedia { index, app_id: e.app_id.clone(), media: media.clone() })
+                .collect())
+        }
         fn sessions(&mut self) -> anyhow::Result<Vec<FakeSession>> {
             let all = self.0.0.lock().unwrap();
             Ok(all
@@ -435,9 +635,88 @@ mod tests {
     }
 
     fn start(volumes: &Volumes) -> (mpsc::Sender<Cmd>, watch::Receiver<DuckingStatus>) {
+        start_with(volumes, None)
+    }
+
+    fn start_with(volumes: &Volumes, media: Option<&Media>) -> (mpsc::Sender<Cmd>, watch::Receiver<DuckingStatus>) {
         let (status, rx) = watch::channel(DuckingStatus::default());
-        let v = volumes.clone();
-        (spawn(move || Ok(FakeAudio(v)), status), rx)
+        let (v, m) = (volumes.clone(), media.cloned());
+        (spawn(move || Ok(FakeAudio(v, m)), status), rx)
+    }
+
+    fn prepare_pause(tx: &mpsc::Sender<Cmd>, targets: &[&str]) -> Result<PauseFound, String> {
+        let (reply, rx) = oneshot::channel();
+        let targets = targets.iter().map(|t| t.to_string()).collect();
+        tx.send(Cmd::PreparePause { targets, reply }).unwrap();
+        rx.blocking_recv().unwrap()
+    }
+
+    #[test]
+    fn pauses_playing_targets_and_resumes_them() {
+        let media = Media::default();
+        media.add("Spotify.exe", Playback::Playing);
+        media.add("Chrome", Playback::Playing);
+        media.add("spotify.exe", Playback::Paused);
+        let (tx, status) = start_with(&Volumes::default(), Some(&media));
+
+        let found = prepare_pause(&tx, &["Spotify.exe"]).unwrap();
+        assert_eq!(found, PauseFound { matched: 2, playing: vec!["Spotify.exe".into()] });
+        tx.send(Cmd::Pause).unwrap();
+        wait_for(&status, DuckState::Ducked);
+        assert_eq!(status.borrow().affected[0].kind, AffectedKind::Pause);
+        assert_eq!(media.calls(0), ["pause"]);
+        assert!(media.calls(1).is_empty(), "not a target");
+        assert!(media.calls(2).is_empty(), "wasn't playing");
+
+        assert_eq!(restore(&tx, 0), [Outcome::Resumed { app_id: "Spotify.exe".into() }]);
+        assert_eq!(media.calls(0), ["pause", "play"]);
+        assert_eq!(status.borrow().state, DuckState::Idle);
+    }
+
+    #[test]
+    fn leaves_media_the_user_played_or_changed() {
+        let media = Media::default();
+        media.add("Spotify.exe", Playback::Playing);
+        media.add("Spotify.exe", Playback::Playing);
+        let (tx, status) = start_with(&Volumes::default(), Some(&media));
+        prepare_pause(&tx, &["Spotify.exe"]).unwrap();
+        tx.send(Cmd::Pause).unwrap();
+        wait_for(&status, DuckState::Ducked);
+
+        media.set(0, Playback::Playing, "a");
+        media.set(1, Playback::Paused, "b");
+        let outcomes = restore(&tx, 0);
+        assert!(matches!(&outcomes[0], Outcome::NotResumed { why, .. } if why == "already playing"));
+        assert!(matches!(&outcomes[1], Outcome::NotResumed { why, .. } if why == "the track changed"));
+        assert_eq!(media.calls(0), ["pause"]);
+        assert_eq!(media.calls(1), ["pause"]);
+    }
+
+    #[test]
+    fn missing_media_controls_are_an_error() {
+        let (tx, _status) = start(&Volumes::default());
+        assert!(prepare_pause(&tx, &["Spotify.exe"]).is_err());
+    }
+
+    #[test]
+    fn restores_leftover_pauses() {
+        let media = Media::default();
+        media.add("Spotify.exe", Playback::Paused);
+        let (tx, _status) = start_with(&Volumes::default(), Some(&media));
+        let row = Row {
+            id: 1,
+            mode: RowMode::Pause,
+            process_name: "Spotify.exe".into(),
+            pid: None,
+            smtc_app_id: Some("Spotify.exe".into()),
+            original_volume: None,
+            set_volume: None,
+        };
+        let (reply, rx) = oneshot::channel();
+        tx.send(Cmd::RestoreLeftovers { rows: vec![row], reply }).unwrap();
+        let leftovers = rx.blocking_recv().unwrap().unwrap();
+        assert_eq!(leftovers.resumes[0].resume, Resume::Play { session: 0 });
+        assert_eq!(media.playback(0), Playback::Playing);
     }
 
     fn prepare(tx: &mpsc::Sender<Cmd>, targets: &[&str]) -> Vec<Found> {
@@ -564,8 +843,8 @@ mod tests {
         };
         let (reply, rx) = oneshot::channel();
         tx.send(Cmd::RestoreLeftovers { rows: vec![row], reply }).unwrap();
-        let planned = rx.blocking_recv().unwrap().unwrap();
-        assert_eq!(planned[0].step, Step::SetVolume { session: 0, volume: 0.9 });
+        let leftovers = rx.blocking_recv().unwrap().unwrap();
+        assert_eq!(leftovers.volumes[0].step, Step::SetVolume { session: 0, volume: 0.9 });
         assert_eq!(volumes.get(0), 0.9);
     }
 }
