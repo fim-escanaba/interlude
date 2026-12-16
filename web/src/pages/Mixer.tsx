@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Radar, Save } from 'lucide-react'
 import { toast } from 'sonner'
+import { ApplyDucking } from '@/components/ApplyDucking'
 import { DuckingCheckCard } from '@/components/DuckingCheckCard'
 import { MixerDot } from '@/components/MixerCard'
 import { Button } from '@/components/ui/button'
@@ -232,7 +233,11 @@ export function Mixer() {
         )}
       </div>
 
-      {saved.enabled && <DuckingCheckCard connected={connected} settingsKey={JSON.stringify(saved)} />}
+      {saved.enabled && (
+        <DuckingCheckCard connected={connected} settingsKey={JSON.stringify(saved)}>
+          {(check, update) => <ApplyDucking check={check} onApplied={update} />}
+        </DuckingCheckCard>
+      )}
     </div>
   )
 }

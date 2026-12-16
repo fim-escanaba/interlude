@@ -4,6 +4,7 @@
 //! task, `fake` a fake mixer for tests.
 
 pub mod addr;
+pub mod apply;
 pub mod check;
 pub mod conn;
 #[cfg(test)]

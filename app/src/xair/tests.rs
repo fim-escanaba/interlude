@@ -241,6 +241,37 @@ async fn ducking_check_reads_the_mixer() {
 }
 
 #[tokio::test]
+async fn ducking_plan_and_apply() {
+    use super::apply;
+    use super::check::{self, Level};
+
+    let fake = fake_xr12().await;
+    let mut broken = check::tests::all_ok();
+    broken.mode = Some(0);
+    broken.keysrc = Some(0);
+    broken.mics[0].tap = Some(3);
+    broken.pc_send = Some(0.6);
+    load(&fake, &broken, 5, 6);
+    let mixer = start(enabled(fake.host()));
+    let mut status = mixer.status();
+    wait_for(&mut status, "connected", pc_ready).await;
+
+    let plan = apply::current_plan(&mixer).await.unwrap();
+    assert_eq!(plan.len(), 4);
+    assert!(apply::apply(&mixer, false).await.is_err(), "gated");
+    assert!(fake.writes().is_empty());
+
+    let applied = apply::apply(&mixer, true).await.unwrap();
+    assert_eq!(applied.changes, plan);
+    let written: Vec<String> = fake.writes().into_iter().map(|m| m.addr).collect();
+    assert_eq!(written, ["/ch/05/gate/mode", "/ch/05/gate/keysrc", "/ch/01/mix/06/tap", "/ch/05/mix/06/level"]);
+    for item in &applied.check.items {
+        assert!(matches!(item.level, Level::Ok | Level::Info), "{item:?}");
+    }
+    assert!(apply::current_plan(&mixer).await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn discovery_finds_the_mixer() {
     let fake = fake_xr12().await;
     let found = super::discover_at(fake.addr, Duration::from_millis(300)).await.unwrap();

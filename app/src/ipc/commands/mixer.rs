@@ -5,7 +5,7 @@ use tauri::State;
 use crate::core::state::AppState;
 use crate::ipc::error::CommandResult;
 use crate::storage::settings;
-use crate::xair::{self, Found, MixerSettings, addr, check};
+use crate::xair::{self, Found, MixerSettings, addr, apply, check};
 
 /// `mixer_get`: the mixer settings.
 #[tauri::command]
@@ -86,4 +86,17 @@ pub async fn mixer_names(state: State<'_, AppState>, channels: Vec<u8>, buses: V
         names.push(NameView { kind, number, name });
     }
     Ok(names)
+}
+
+/// `mixer_ducking_plan`: the writes Apply would make, from → to.
+#[tauri::command]
+pub async fn mixer_ducking_plan(state: State<'_, AppState>) -> CommandResult<Vec<apply::Change>> {
+    Ok(apply::current_plan(&state.mixer).await?)
+}
+
+/// `mixer_ducking_apply`: makes those writes (each logged) and reruns the
+/// check. Refused until `addr::WRITES_CONFIRMED`.
+#[tauri::command]
+pub async fn mixer_ducking_apply(state: State<'_, AppState>) -> CommandResult<apply::Applied> {
+    Ok(apply::apply(&state.mixer, addr::WRITES_CONFIRMED).await?)
 }

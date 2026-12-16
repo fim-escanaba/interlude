@@ -22,7 +22,7 @@ export function DuckingCheckCard({
   /** Changes when the saved settings do, to run the check again. */
   settingsKey: string
   /** Shown under the checklist (the Apply section). */
-  children?: (check: DuckingCheck, rerun: () => Promise<void>) => React.ReactNode
+  children?: (check: DuckingCheck, update: (check: DuckingCheck) => void) => React.ReactNode
 }) {
   const [check, setCheck] = useState<DuckingCheck>()
   const [running, setRunning] = useState(false)
@@ -100,7 +100,7 @@ export function DuckingCheckCard({
                 wrong, compare it with X Air Edit.
               </p>
             )}
-            {children?.(check, rerun)}
+            {children?.(check, setCheck)}
           </>
         )}
       </CardContent>

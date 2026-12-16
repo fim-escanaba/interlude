@@ -125,6 +125,19 @@ export interface DuckingCheck {
   applyAvailable: boolean
 }
 
+/** One write Apply would make. */
+export interface MixerChange {
+  label: string
+  address: string
+  from: string
+  to: string
+}
+
+export interface MixerApplied {
+  changes: MixerChange[]
+  check: DuckingCheck
+}
+
 export interface MixerName {
   kind: 'channel' | 'bus'
   number: number
@@ -286,6 +299,9 @@ interface Commands {
   mixer_ducking_check: [Record<string, never>, DuckingCheck]
   /** Names for channel and bus numbers; null where the mixer didn't answer. */
   mixer_names: [{ channels: number[]; buses: number[] }, MixerName[]]
+  mixer_ducking_plan: [Record<string, never>, MixerChange[]]
+  /** Refused until the write mappings are confirmed on hardware. */
+  mixer_ducking_apply: [Record<string, never>, MixerApplied]
 }
 
 /** Events: name → payload. */

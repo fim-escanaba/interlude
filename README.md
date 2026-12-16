@@ -60,6 +60,8 @@ Optional, off by default: Interlude can connect to a Behringer X Air (XR12, XR16
 
 The ducking check reads the PC channel's gate and the sends and lists, each as ok, warn or fail with the value read: the gate is on, in DUCK mode, keyed from the duck bus; threshold and range within ±3 dB of expected (times shown for information); each mic sends at least −1 dB post-fader to the duck bus (pre-fader warns: the mic would duck even when faded down); the PC channel doesn't send to the duck bus (it would duck itself); and the duck bus isn't on a physical aux out (warn).
 
+**Apply recommended setup** shows exactly what it would change (from → to) and writes it after you confirm: gate on, DUCK, keyed from the duck bus, the expected threshold, range and times; mic sends post-fader, raised to 0 dB if below −1 dB; the PC channel's send to the duck bus to −∞. It never changes output routing. Every write is logged. It stays hidden until `WRITES_CONFIRMED` is set in `addr.rs`; until then the page shows the check only.
+
 Every OSC address and value map is in `app/src/xair/addr.rs`, with where each came from. **None is confirmed on a real mixer yet** (`READS_CONFIRMED`, `WRITES_CONFIRMED`). Tests run against a fake X Air (`app/src/xair/fake.rs`). `RUST_LOG=interlude_lib::xair=trace` logs every message in and out.
 
 ## Pages
@@ -148,6 +150,8 @@ The frontend talks to the backend only through these. Commands are in `app/src/i
 | command | `mixer_set_pc_channel` | `{ faderDb?, muted? }` → `null` | moves the PC channel's fader (dB; `null` or −90 and below is −∞) and/or mutes it; logged; rejected unless connected |
 | command | `mixer_ducking_check` | → `DuckingCheck` | `{ items, readsConfirmed, applyAvailable }`; each item is `{ label, level, actual, expected, note }` with `level` `ok`, `warn`, `fail` or `info`; rejected unless connected |
 | command | `mixer_names` | `{ channels, buses }` → `MixerName[]` | `{ kind, number, name }` as the mixer names them; `name: null` where it didn't answer |
+| command | `mixer_ducking_plan` | → `MixerChange[]` | the writes Apply would make, `{ label, address, from, to }`; rejected unless connected |
+| command | `mixer_ducking_apply` | → `{ changes, check }` | plans afresh, writes each change (logged), reruns the check; **refused until `WRITES_CONFIRMED`** |
 | event | `ads_progress` | `{ current, total, fileName }` | before each file of an `ads_add` is measured |
 | event | `status` | `Status` | sent on every change; playback progress at most once a second |
 | event | `hello` | `{ name, version }` | sent when a page finishes loading |
@@ -166,6 +170,23 @@ The audio tests that need a real output device are skipped by default; run them 
 4. Mode **Pause**: Spotify pauses for the break and resumes after. Press play in Spotify yourself mid-break: it keeps playing and isn't paused or resumed again.
 5. Spotify not running: the break still plays and no error toast appears.
 6. Unplug the ad output device: the warning banner shows and ads play on the system default; plug it back in and it switches back.
+
+### Mixer (needs the XR12)
+
+Confirming the OSC map (do this first, with `RUST_LOG=interlude_lib::xair=trace` to log every message):
+
+1. Mixer page: Discover finds the XR12; its model, name and firmware show. Connect.
+2. In X Air Edit, set channel 5's gate to known values (DUCK, key Bus 6, −40 dB, range 18, attack 1 ms, hold 500 ms, release 1 s) and the sends from channels 1 and 2 to Bus 6 (0 dB, POST). Run the ducking check: every value must read back as set. Change each one in X Air Edit (another mode, key source, tap, levels) and check the check follows.
+3. Move channel 5's fader to −10 dB, 0 dB and +10 dB, and mute it: Now Playing shows the same values.
+4. If all of that matches, set `READS_CONFIRMED`. Then try each Apply write by hand (start from wrong values, Apply, compare in X Air Edit); if all match, set `WRITES_CONFIRMED`. Correct anything in `addr.rs` that doesn't match.
+
+Then:
+
+1. X Air Edit open at the same time: moving channel 5's fader or mute in either one shows in the other (Interlude within a second).
+2. Drag the fader in Interlude: the mixer follows smoothly, and the last position sticks.
+3. Pull the network cable (or leave the mixer's Wi-Fi): within ~15 s the mixer shows as unreachable, and breaks still play. Plug it back in: it reconnects by itself within 30 s.
+4. Power-cycle the mixer: same as above; after it boots, the PC channel's values show again.
+5. Turn the mixer off in Interlude: it shows "Off" and sends nothing (check with Wireshark if in doubt).
 
 ## Building and releasing
 
