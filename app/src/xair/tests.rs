@@ -278,3 +278,22 @@ async fn discovery_finds_the_mixer() {
     assert_eq!(found.len(), 1);
     assert_eq!((found[0].ip.as_str(), found[0].model.as_str()), ("127.0.0.1", "XR12"));
 }
+
+/// Reads a real mixer and prints the status, the ducking check and the plan
+/// Apply would write, without writing anything. Run with the mixer's address:
+/// `$env:INTERLUDE_XAIR_HOST="10.42.30.106"; cargo test real_mixer -- --ignored --nocapture`
+#[tokio::test]
+#[ignore = "needs a real X Air mixer at INTERLUDE_XAIR_HOST"]
+async fn real_mixer_read_only() {
+    let host = std::env::var("INTERLUDE_XAIR_HOST").expect("set INTERLUDE_XAIR_HOST");
+    let (mixer, task) = Mixer::new(enabled(host), Timing::default());
+    tokio::spawn(task);
+    let status = wait_for(&mut mixer.status(), "the PC channel", pc_ready).await;
+    println!("status: {status:#?}");
+    for item in super::check::run(&mixer).await.unwrap().items {
+        println!("{:?} {}: {} (expected {:?}) {}", item.level, item.label, item.actual, item.expected, item.note.unwrap_or_default());
+    }
+    for change in super::apply::current_plan(&mixer).await.unwrap() {
+        println!("would write {}: {} -> {} ({})", change.label, change.from, change.to, change.address);
+    }
+}
