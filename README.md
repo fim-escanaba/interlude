@@ -62,7 +62,7 @@ The ducking check reads the PC channel's gate and the sends and lists, each as o
 
 **Apply recommended setup** shows exactly what it would change (from → to) and writes it after you confirm: gate on, DUCK, keyed from the duck bus, the expected threshold, range and times; mic sends post-fader, raised to 0 dB if below −1 dB; the PC channel's send to the duck bus to −∞. It never changes output routing. Every write is logged. It stays hidden until `WRITES_CONFIRMED` is set in `addr.rs`; until then the page shows the check only.
 
-Every OSC address and value map is in `app/src/xair/addr.rs`, with where each came from. Reads are confirmed on an XR12 (it reports `XR12W`, firmware 1.22) against X Air Edit (`READS_CONFIRMED`); writes are not confirmed yet (`WRITES_CONFIRMED`). Tests run against a fake X Air (`app/src/xair/fake.rs`). `RUST_LOG=interlude_lib::xair=trace` logs every message in and out.
+Every OSC address and value map is in `app/src/xair/addr.rs`, with where each came from. Reads and writes are confirmed on an XR12 (it reports `XR12W`, firmware 1.22) against X Air Edit (`READS_CONFIRMED`, `WRITES_CONFIRMED`), so Apply is available. Tests run against a fake X Air (`app/src/xair/fake.rs`). `RUST_LOG=interlude_lib::xair=trace` logs every message in and out.
 
 ## Pages
 
@@ -178,7 +178,7 @@ Confirming the OSC map (do this first, with `RUST_LOG=interlude_lib::xair=trace`
 1. Mixer page: Discover finds the XR12; its model, name and firmware show. Connect.
 2. In X Air Edit, set channel 5's gate to known values (DUCK, key Bus 6, −40 dB, range 18, attack 1 ms, hold 500 ms, release 1 s) and the sends from channels 1 and 2 to Bus 6 (0 dB, POST). Run the ducking check: every value must read back as set. Change each one in X Air Edit (another mode, key source, tap, levels) and check the check follows.
 3. Move channel 5's fader to −10 dB, 0 dB and +10 dB, and mute it: Now Playing shows the same values.
-4. If all of that matches, set `READS_CONFIRMED` (done). To re-read a mixer without the app: `$env:INTERLUDE_XAIR_HOST="<ip>"; cargo test real_mixer -- --ignored --nocapture` in `app`. Then try each Apply write by hand (start from wrong values, Apply, compare in X Air Edit); if all match, set `WRITES_CONFIRMED`. Correct anything in `addr.rs` that doesn't match.
+4. If all of that matches, set `READS_CONFIRMED` (done). To re-read a mixer without the app: `$env:INTERLUDE_XAIR_HOST="<ip>"; cargo test real_mixer -- --ignored --nocapture` in `app`. Then test the writes (done): `cargo test real_mixer_writes_1 -- --ignored --nocapture` saves the current values and writes deliberately wrong ones (gate off, mode EXP2, key Bus 1, −30 dB, range 30, 10/100/295 ms, mic sends −10 dB pre-fader, PC send −10 dB, PC fader −20 dB muted) for you to compare in X Air Edit; `real_mixer_writes_2` then runs Apply, checks the result and restores every saved value. If all match, set `WRITES_CONFIRMED`. Correct anything in `addr.rs` that doesn't match.
 
 Then:
 

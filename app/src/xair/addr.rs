@@ -1,6 +1,6 @@
 //! Every X Air OSC address, enum value and float map Interlude uses, in one
-//! place. **Reads are confirmed** on an XR12 (reports `XR12W`, firmware 1.22)
-//! against X Air Edit, 2026-12-16; **writes are not confirmed yet.**
+//! place. Reads and writes are confirmed on an XR12 (reports `XR12W`,
+//! firmware 1.22) against X Air Edit, 2026-12-16.
 //!
 //! Sources:
 //! - **[CL]** the community X-Air/M-Air command list, derived from the "Sysex
@@ -73,23 +73,24 @@ pub fn aux_out_src(out: u8) -> String {
     format!("/routing/aux/{out:02}/src")
 }
 
-/// `/ch/NN/gate/mode`: GATE, EXP2, EXP3, EXP4, DUCK = 0..4. [CL]
+/// `/ch/NN/gate/mode`: EXP2, EXP3, EXP4, GATE, DUCK = 0..4, the order X Air
+/// Edit lists them. Confirmed on an XR12W ([CL] had GATE first).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateMode {
-    Gate = 0,
-    Exp2 = 1,
-    Exp3 = 2,
-    Exp4 = 3,
+    Exp2 = 0,
+    Exp3 = 1,
+    Exp4 = 2,
+    Gate = 3,
     Duck = 4,
 }
 
 impl GateMode {
     pub fn label(value: i32) -> String {
         match value {
-            0 => "GATE".into(),
-            1 => "EXP2".into(),
-            2 => "EXP3".into(),
-            3 => "EXP4".into(),
+            0 => "EXP2".into(),
+            1 => "EXP3".into(),
+            2 => "EXP4".into(),
+            3 => "GATE".into(),
             4 => "DUCK".into(),
             other => format!("unknown ({other})"),
         }
@@ -250,8 +251,11 @@ pub const GATE_RELEASE: Logf = Logf { min: 5.0, max: 4000.0, steps: 101 };
 pub const READS_CONFIRMED: bool = true;
 /// Set once writing every parameter the ducking Apply changes (gate on, mode,
 /// keysrc, thr, range, attack, hold, release; send level and tap) has been
-/// checked on a real mixer. Apply stays off until then.
-pub const WRITES_CONFIRMED: bool = false;
+/// checked on a real mixer. Apply stays off until then. Confirmed on an XR12W,
+/// firmware 1.22: each written wrong, read back and seen in X Air Edit, then
+/// put right by Apply (`real_mixer_writes_*` in `tests.rs`); the PC fader and
+/// mute too.
+pub const WRITES_CONFIRMED: bool = true;
 
 #[cfg(test)]
 mod tests {

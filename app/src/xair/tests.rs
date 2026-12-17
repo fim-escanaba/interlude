@@ -228,7 +228,8 @@ async fn ducking_check_reads_the_mixer() {
     wait_for(&mut status, "connected", pc_ready).await;
 
     let result = check::run(&mixer).await.unwrap();
-    assert!(!result.apply_available, "writes aren't confirmed on hardware yet");
+    assert_eq!(result.apply_available, addr::WRITES_CONFIRMED);
+    assert_eq!(result.reads_confirmed, addr::READS_CONFIRMED);
     for item in &result.items {
         assert!(matches!(item.level, Level::Ok | Level::Info), "{item:?}");
     }
@@ -296,4 +297,151 @@ async fn real_mixer_read_only() {
     for change in super::apply::current_plan(&mixer).await.unwrap() {
         println!("would write {}: {} -> {} ({})", change.label, change.from, change.to, change.address);
     }
+}
+
+/// Where the write tests keep the mixer's original values between runs.
+fn snapshot_path() -> std::path::PathBuf {
+    std::env::temp_dir().join("interlude-xair-snapshot.json")
+}
+
+/// The values the write tests change, on channels 1, 2 (mics) and 5 (PC), bus 6.
+fn write_addresses() -> Vec<String> {
+    let mut addrs: Vec<String> = ["on", "mode", "keysrc", "thr", "range", "attack", "hold", "release"]
+        .iter()
+        .map(|p| addr::ch_gate(5, p))
+        .collect();
+    for ch in [1, 2, 5] {
+        addrs.push(addr::ch_send_level(ch, 6));
+        addrs.push(addr::ch_send_tap(ch, 6));
+    }
+    addrs.push(addr::ch_fader(5));
+    addrs.push(addr::ch_on(5));
+    addrs
+}
+
+async fn real_mixer() -> Mixer {
+    let host = std::env::var("INTERLUDE_XAIR_HOST").expect("set INTERLUDE_XAIR_HOST");
+    let (mixer, task) = Mixer::new(enabled(host), Timing::default());
+    tokio::spawn(task);
+    wait_for(&mut mixer.status(), "the PC channel", pc_ready).await;
+    mixer
+}
+
+fn json(value: &OscType) -> serde_json::Value {
+    match value {
+        OscType::Int(i) => serde_json::json!({ "i": i }),
+        OscType::Float(f) => serde_json::json!({ "f": f }),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+fn from_json(value: &serde_json::Value) -> OscType {
+    match value.get("i") {
+        Some(i) => OscType::Int(i.as_i64().unwrap() as i32),
+        None => OscType::Float(value["f"].as_f64().unwrap() as f32),
+    }
+}
+
+async fn read_value(mixer: &Mixer, address: &str) -> OscType {
+    let msg = mixer.get(address).await.unwrap_or_else(|e| panic!("reading {address}: {e}"));
+    msg.args.first().cloned().unwrap_or_else(|| panic!("{address} came back empty"))
+}
+
+fn same(a: &OscType, b: &OscType) -> bool {
+    match (a, b) {
+        (OscType::Int(a), OscType::Int(b)) => a == b,
+        (OscType::Float(a), OscType::Float(b)) => (a - b).abs() < 1e-3,
+        _ => false,
+    }
+}
+
+/// Writes each value and reads it back.
+async fn write_all(mixer: &Mixer, values: &[(String, OscType)]) {
+    for (address, value) in values {
+        mixer.set(Msg::new(address.clone(), vec![value.clone()])).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for (address, value) in values {
+        let back = read_value(mixer, address).await;
+        assert!(same(&back, value), "{address}: wrote {value:?}, read back {back:?}");
+        println!("ok {address} = {back:?}");
+    }
+}
+
+/// Step 1 of 2 of the write test, on a real mixer: saves the current values,
+/// then writes deliberately wrong ones and reads each back. Compare X Air Edit
+/// with what this prints, then run `real_mixer_writes_2_apply_and_restore`.
+#[tokio::test]
+#[ignore = "writes to a real X Air mixer at INTERLUDE_XAIR_HOST"]
+async fn real_mixer_writes_1_wrong_values() {
+    use addr::{GATE_ATTACK, GATE_HOLD, GATE_RANGE, GATE_RELEASE, GATE_THR, level};
+    let mixer = real_mixer().await;
+    let mut snapshot = serde_json::Map::new();
+    for address in write_addresses() {
+        snapshot.insert(address.clone(), json(&read_value(&mixer, &address).await));
+    }
+    if !snapshot_path().exists() {
+        std::fs::write(snapshot_path(), serde_json::to_string_pretty(&snapshot).unwrap()).unwrap();
+    }
+    println!("original values saved to {}", snapshot_path().display());
+
+    let gate = |p| addr::ch_gate(5, p);
+    let wrong = vec![
+        (gate("on"), OscType::Int(0)),
+        (gate("mode"), OscType::Int(0)),
+        (gate("keysrc"), OscType::Int(addr::keysrc::bus(1))),
+        (gate("thr"), OscType::Float(GATE_THR.from_value(-30.0))),
+        (gate("range"), OscType::Float(GATE_RANGE.from_value(30.0))),
+        (gate("attack"), OscType::Float(GATE_ATTACK.from_value(10.0))),
+        (gate("hold"), OscType::Float(GATE_HOLD.from_value(100.0))),
+        (gate("release"), OscType::Float(GATE_RELEASE.from_value(300.0))),
+        (addr::ch_send_level(1, 6), OscType::Float(level::from_db(Some(-10.0)))),
+        (addr::ch_send_level(2, 6), OscType::Float(level::from_db(Some(-10.0)))),
+        (addr::ch_send_tap(1, 6), OscType::Int(addr::Tap::Pre as i32)),
+        (addr::ch_send_tap(2, 6), OscType::Int(addr::Tap::Pre as i32)),
+        (addr::ch_send_level(5, 6), OscType::Float(level::from_db(Some(-10.0)))),
+    ];
+    write_all(&mixer, &wrong).await;
+
+    // The PC fader and mute, through the same call as Now Playing.
+    mixer.set_pc_channel(Some(Some(-20.0)), Some(true)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let fader = read_value(&mixer, &addr::ch_fader(5)).await;
+    let on = read_value(&mixer, &addr::ch_on(5)).await;
+    assert!(same(&fader, &OscType::Float(level::from_db(Some(-20.0)))), "fader read back {fader:?}");
+    assert!(same(&on, &OscType::Int(0)), "mute read back {on:?}");
+    println!("ok PC fader −20 dB, muted");
+
+    for item in super::check::run(&mixer).await.unwrap().items {
+        println!("{:?} {}: {}", item.level, item.label, item.actual);
+    }
+}
+
+/// Step 2 of 2: runs Apply against the wrong values (expecting the original
+/// gate settings), checks it fixes them, then restores every original value
+/// exactly and deletes the snapshot.
+#[tokio::test]
+#[ignore = "writes to a real X Air mixer at INTERLUDE_XAIR_HOST"]
+async fn real_mixer_writes_2_apply_and_restore() {
+    use super::settings::Expected;
+    let saved: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(snapshot_path()).expect("run step 1 first")).unwrap();
+    let mixer = real_mixer().await;
+    let mut settings = mixer.settings();
+    settings.expected = Expected { threshold_db: -40.0, range_db: -12.0, attack_ms: 1.0, hold_ms: 500.0, release_ms: 1000.0 };
+    mixer.set_settings(settings);
+
+    let applied = super::apply::apply(&mixer, true).await.unwrap();
+    for change in &applied.changes {
+        println!("applied {}: {} -> {}", change.label, change.from, change.to);
+    }
+    for item in &applied.check.items {
+        println!("{:?} {}: {}", item.level, item.label, item.actual);
+        assert!(matches!(item.level, super::check::Level::Ok | super::check::Level::Info), "after Apply: {item:?}");
+    }
+
+    let original: Vec<(String, OscType)> = saved.iter().map(|(a, v)| (a.clone(), from_json(v))).collect();
+    write_all(&mixer, &original).await;
+    std::fs::remove_file(snapshot_path()).unwrap();
+    println!("restored every original value");
 }
