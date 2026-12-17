@@ -207,8 +207,11 @@ function AdsTable({ ads, onChange }: { ads: Ad[]; onChange: () => void }) {
                 <Tooltip>
                   <TooltipTrigger className="cursor-default">{formatDb(ad.appliedGainDb)}</TooltipTrigger>
                   <TooltipContent>
-                    Normalization {formatDb(ad.gainDb)}, plus the ad trim, kept at least 1 dB under full scale
-                    (true peak {ad.truePeakDbtp.toFixed(1)} dBTP).
+                    Normalization {formatDb(ad.gainDb)}, plus the ad trim. File true peak{' '}
+                    {ad.truePeakDbtp.toFixed(1)} dBTP;{' '}
+                    {ad.limitingDb >= 0.05
+                      ? `the limiter turns its loudest peaks down about ${ad.limitingDb.toFixed(1)} dB.`
+                      : 'no limiting needed.'}
                   </TooltipContent>
                 </Tooltip>
               </TableCell>

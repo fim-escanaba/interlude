@@ -23,7 +23,7 @@ impl Default for AudioSettings {
         Self {
             device: None,
             ad_trim_db: 0.0,
-            target_lufs: -16.0,
+            target_lufs: -14.0,
         }
     }
 }

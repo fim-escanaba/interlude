@@ -228,8 +228,10 @@ export interface Ad {
   truePeakDbtp: number
   /** Loudness normalization to the target. */
   gainDb: number
-  /** What it plays at: gainDb plus the ad trim, limited by its true peak. */
+  /** What it plays at: gainDb plus the ad trim. */
   appliedGainDb: number
+  /** About how far the limiter turns its loudest peak down (0: none). */
+  limitingDb: number
   enabled: boolean
   createdAt: string
   filePath: string

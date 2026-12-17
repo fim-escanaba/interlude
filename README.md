@@ -37,7 +37,7 @@ Everything lives in `data\` inside the install folder. Setup gives every user (B
 | `ads\` | the ad library's audio files, named `<uuid>.<ext>` |
 | `interlude.log` | log; at 1 MiB it moves to `interlude.log.1` and a new one starts |
 
-Ads are measured once when added (EBU R128 integrated loudness and true peak) and normalized to the loudness target, at most ±12 dB, then never louder than −1 dBTP. Preview in the Ads page plays through the webview from the `ads` folder only (the asset protocol is scoped to it at startup), on this computer's default speakers.
+Ads are measured once when added (EBU R128 integrated loudness and true peak) and normalized to the loudness target (−14 LUFS by default, Spotify's level), at most ±12 dB, plus the ad trim. A look-ahead limiter (`app/src/audio/limiter.rs`, 5 ms look-ahead, 150 ms release) then holds peaks at −1 dBFS, so a quiet ad with sharp peaks still reaches the target instead of being held back by its peaks. The Ads page's Gain tooltip shows roughly how much limiting each ad gets. Preview in the Ads page plays through the webview from the `ads` folder only (the asset protocol is scoped to it at startup), on this computer's default speakers.
 
 `INTERLUDE_DATA_DIR` overrides the folder. Debug builds use `app\data\`. `RUST_LOG` sets the log level (default `info`).
 
@@ -127,7 +127,7 @@ The frontend talks to the backend only through these. Commands are in `app/src/i
 | command | `audio_set` | `{ settings }` → `AudioSettings` | validates, saves, switches the output device; a new `targetLufs` recomputes every ad's gain |
 | command | `audio_devices` | → `string[]` | output devices by friendly name |
 | command | `audio_test_tone` | → `null` | 1 s, 1 kHz, −20 dBFS on the output device |
-| command | `ads_list` | → `Ad[]` | newest first; each has `appliedGainDb` and `filePath` |
+| command | `ads_list` | → `Ad[]` | newest first; each has `appliedGainDb` (gain plus trim), `limitingDb` (about how far the limiter turns its loudest peak down) and `filePath` |
 | command | `ads_add` | `{ paths }` → `ImportResult[]` | measures, copies to `data\ads\<uuid>.<ext>`; one result per file |
 | command | `ads_update` | `{ id, title?, enabled? }` → `Ad` | rename, enable/disable |
 | command | `ads_remove` | `{ id }` → `null` | stops it if playing, deletes the row and file |

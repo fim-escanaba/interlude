@@ -384,7 +384,7 @@ impl<P: Player, D: Ducker, C: Clock, L: Library> Runner<P, D, C, L> {
         let request = PlayRequest {
             ad_id: ad.id,
             path: ad.path(&self.ads_dir),
-            gain_db: playback_gain_db(ad.gain_db, trim, ad.true_peak_dbtp),
+            gain_db: playback_gain_db(ad.gain_db, trim),
             duration_ms: u64::try_from(ad.duration_ms).unwrap_or(0),
         };
         let mut ended = match self.player.play(request).await {

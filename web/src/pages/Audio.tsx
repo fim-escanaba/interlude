@@ -110,7 +110,7 @@ export function Audio() {
           <CardTitle>Levels</CardTitle>
           <CardDescription>
             Every ad is evened out to the loudness target (up to ±12 dB), then the ad trim moves them all together.
-            No ad goes louder than −1 dBTP.
+            A limiter holds peaks at −1 dB, so quiet ads with sharp peaks still reach the target.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-2">
@@ -126,7 +126,7 @@ export function Audio() {
               onChange={(e) => setDraft({ ...draft, targetLufs: e.target.valueAsNumber })}
               aria-invalid={!targetOk}
             />
-            <span className="text-xs text-muted-foreground">−30 to −6. −16 suits most venues.</span>
+            <span className="text-xs text-muted-foreground">−30 to −6. −14 matches Spotify.</span>
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="trim">Ad trim (dB)</Label>

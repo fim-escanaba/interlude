@@ -5,6 +5,7 @@ pub mod analyze;
 pub mod devices;
 pub mod engine;
 pub mod gain;
+pub mod limiter;
 pub mod settings;
 
 #[cfg(test)]

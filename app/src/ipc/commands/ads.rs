@@ -4,7 +4,7 @@ use tauri::{AppHandle, State};
 use crate::ads::import::{self, ImportProgress, ImportResult};
 use crate::ads::{self, Ad, UpdateError};
 use crate::audio::engine::EngineState;
-use crate::audio::gain::playback_gain_db;
+use crate::audio::gain::{limiting_db, playback_gain_db};
 use crate::audio::settings::AudioSettings;
 use crate::core::state::AppState;
 use crate::ipc::error::{CommandError, CommandResult};
@@ -17,8 +17,10 @@ use crate::storage::settings;
 pub struct AdView {
     #[serde(flatten)]
     pub ad: Ad,
-    /// The gain it plays at: its own, plus the ad trim, limited by its peak.
+    /// The gain it plays at: its own, plus the ad trim.
     pub applied_gain_db: f64,
+    /// About how far the limiter turns its loudest peak down, in dB (0: none).
+    pub limiting_db: f64,
     /// Where the file is, for `convertFileSrc` (preview).
     pub file_path: String,
 }
@@ -42,7 +44,8 @@ async fn view(state: &AppState, ads: Vec<Ad>) -> CommandResult<Vec<AdView>> {
     Ok(ads
         .into_iter()
         .map(|ad| AdView {
-            applied_gain_db: playback_gain_db(ad.gain_db, audio.ad_trim_db, ad.true_peak_dbtp),
+            applied_gain_db: playback_gain_db(ad.gain_db, audio.ad_trim_db),
+            limiting_db: limiting_db(playback_gain_db(ad.gain_db, audio.ad_trim_db), ad.true_peak_dbtp),
             file_path: ad.path(&dir).display().to_string(),
             ad,
         })

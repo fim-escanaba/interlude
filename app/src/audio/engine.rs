@@ -26,7 +26,8 @@ use serde::Serialize;
 use tokio::sync::{oneshot, watch};
 
 use crate::audio::devices;
-use crate::audio::gain::db_to_linear;
+use crate::audio::gain::{PEAK_CEILING_DB, db_to_linear};
+use crate::audio::limiter;
 
 pub const RETRY_INTERVAL: Duration = Duration::from_secs(10);
 /// How often the engine checks progress while something is playing.
@@ -40,7 +41,8 @@ const TEST_TONE_LENGTH: Duration = Duration::from_secs(1);
 pub struct PlayRequest {
     pub ad_id: i64,
     pub path: PathBuf,
-    /// The gain to play at, already limited (see `gain::playback_gain_db`).
+    /// The gain to play at (see `gain::playback_gain_db`); the limiter keeps
+    /// peaks at the ceiling.
     pub gain_db: f64,
     /// The ad's measured length, for progress; decoders don't always know it.
     pub duration_ms: u64,
@@ -324,8 +326,12 @@ impl Worker {
         };
 
         let player = Player::connect_new(sink.mixer());
-        player.set_volume(db_to_linear(request.gain_db) as f32);
-        player.append(decoder);
+        // Gain first, then the limiter, so raising a quiet ad never clips it.
+        player.append(limiter::limit(
+            decoder,
+            db_to_linear(request.gain_db) as f32,
+            db_to_linear(PEAK_CEILING_DB) as f32,
+        ));
 
         let (done, ended) = oneshot::channel();
         tracing::info!(ad_id = request.ad_id, gain_db = format!("{:.1}", request.gain_db), "playing");
