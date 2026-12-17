@@ -13,6 +13,7 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from '@/components/ui/sidebar'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { useAppInfo } from '@/lib/ipc'
 import { NAV_ITEMS } from '@/lib/nav'
 
@@ -63,7 +64,10 @@ export function AppShell() {
           <h1 className="text-base font-medium">{current?.label}</h1>
         </header>
         <div className="flex min-h-0 flex-1 flex-col overflow-auto p-6">
-          <Outlet />
+          {/* Keyed by page, so moving to another page clears an error. */}
+          <ErrorBoundary key={pathname}>
+            <Outlet />
+          </ErrorBoundary>
         </div>
       </SidebarInset>
     </SidebarProvider>
