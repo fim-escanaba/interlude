@@ -17,7 +17,7 @@ pub struct Expected {
 
 impl Default for Expected {
     fn default() -> Self {
-        Self { threshold_db: -40.0, range_db: -18.0, attack_ms: 1.0, hold_ms: 500.0, release_ms: 1000.0 }
+        Self { threshold_db: -40.0, range_db: -12.0, attack_ms: 1.0, hold_ms: 500.0, release_ms: 1000.0 }
     }
 }
 

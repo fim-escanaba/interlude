@@ -118,7 +118,7 @@ pub fn evaluate(settings: &MixerSettings, reading: &Reading) -> Vec<Item> {
         }
     };
     items.push(near(format!("{pc} gate threshold"), reading.thr.map(|f| GATE_THR.to_value(f)), e.threshold_db));
-    // The mixer shows range as a positive cut (3..60); settings say −18.
+    // The mixer shows range as a positive cut (3..60); settings say −12.
     items.push(near(format!("{pc} gate range"), reading.range.map(|f| -GATE_RANGE.to_value(f)), e.range_db));
 
     let times = match (reading.attack, reading.hold, reading.release) {
@@ -294,7 +294,7 @@ pub(crate) mod tests {
             mode: Some(GateMode::Duck as i32),
             keysrc: Some(keysrc::bus(6)),
             thr: Some(GATE_THR.from_value(-40.0)),
-            range: Some(GATE_RANGE.from_value(18.0)),
+            range: Some(GATE_RANGE.from_value(12.0)),
             attack: Some(GATE_ATTACK.from_value(1.0)),
             hold: Some(GATE_HOLD.from_value(500.0)),
             release: Some(GATE_RELEASE.from_value(1000.0)),
