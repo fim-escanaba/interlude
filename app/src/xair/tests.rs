@@ -445,3 +445,12 @@ async fn real_mixer_writes_2_apply_and_restore() {
     std::fs::remove_file(snapshot_path()).unwrap();
     println!("restored every original value");
 }
+
+/// Runs Discover on the real network and prints what answered.
+#[tokio::test]
+#[ignore = "needs a real X Air mixer on the network"]
+async fn real_mixer_discover() {
+    let found = super::discover(Duration::from_secs(2)).await.unwrap();
+    println!("found: {found:#?}");
+    assert!(!found.is_empty(), "no mixer answered");
+}

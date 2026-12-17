@@ -10,6 +10,7 @@
 #define AppPublisher "FIM District Escanaba Event"
 #define AppExe "interlude.exe"
 #define RunKey "Software\Microsoft\Windows\CurrentVersion\Run"
+#define FirewallRule "Interlude (mixer discovery)"
 #define WebView2Bootstrapper "MicrosoftEdgeWebview2Setup.exe"
 #define WebView2ClientKey "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
@@ -63,6 +64,8 @@ Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; \
 [UninstallRun]
 ; Runs before any files are removed. See CloseInterlude for why /F is fine.
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM {#AppExe} /F"; Flags: runhidden; RunOnceId: "CloseInterlude"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#FirewallRule}"""; \
+  Flags: runhidden; RunOnceId: "RemoveFirewallRule"
 
 [Code]
 { Ends every running Interlude (all users) so its exe can be replaced. A forced
@@ -140,10 +143,32 @@ begin
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
+{ Mixer Discover broadcasts /xinfo, and the mixer answers from its own
+  address. Windows Firewall doesn't count that as a reply to the broadcast and
+  drops it, so allow inbound UDP from port 10024 for Interlude. Connecting to
+  a typed address works without this. Deleted first so upgrades don't add it
+  twice. }
+procedure AllowMixerDiscovery();
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\netsh.exe'),
+    'advfirewall firewall delete rule name="{#FirewallRule}"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\netsh.exe'),
+    'advfirewall firewall add rule name="{#FirewallRule}" dir=in action=allow ' +
+    'program="' + ExpandConstant('{app}\{#AppExe}') + '" protocol=UDP remoteport=10024 ' +
+    'profile=any enable=yes',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
     PrepareDataDir();
+    AllowMixerDiscovery();
+  end;
 end;
 
 { Uninstalling removes only what setup installed, so the data folder (and the

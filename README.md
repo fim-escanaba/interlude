@@ -20,9 +20,10 @@ The installer needs administrator rights. It:
 - installs to `C:\Program Files\FIM District Escanaba Event\Interlude`
 - adds Start menu and desktop shortcuts and the startup entry above
 - installs the Microsoft Edge WebView2 Runtime if it's missing (current Windows 10/11 already has it; setup downloads it from Microsoft, so that machine needs internet)
+- adds a Windows Firewall rule, **Interlude (mixer discovery)**, allowing inbound UDP from port 10024 to Interlude: the mixer answers Discover's broadcast from its own address, which the firewall otherwise drops (connecting to a typed address works without it)
 - offers to launch Interlude when it finishes
 
-Installing over an earlier version closes Interlude for every user, replaces the program and keeps all data. Uninstalling removes the program, shortcuts and startup entry, and keeps the `data` folder.
+Installing over an earlier version closes Interlude for every user, replaces the program and keeps all data. Uninstalling removes the program, shortcuts, startup entry and firewall rule, and keeps the `data` folder.
 
 Volunteer Check-In installs under the same publisher folder; the two don't touch each other's files.
 
