@@ -1,5 +1,6 @@
 //! Every X Air OSC address, enum value and float map Interlude uses, in one
-//! place. **None of it is confirmed on a real mixer yet.**
+//! place. **Reads are confirmed** on an XR12 (reports `XR12W`, firmware 1.22)
+//! against X Air Edit, 2026-12-16; **writes are not confirmed yet.**
 //!
 //! Sources:
 //! - **[CL]** the community X-Air/M-Air command list, derived from the "Sysex
@@ -243,8 +244,10 @@ pub const GATE_HOLD: Logf = Logf { min: 0.02, max: 2000.0, steps: 101 };
 pub const GATE_RELEASE: Logf = Logf { min: 5.0, max: 4000.0, steps: 101 };
 
 /// Set once reading every address and map above has been checked against a
-/// real mixer (X Air Edit showing the same values).
-pub const READS_CONFIRMED: bool = false;
+/// real mixer (X Air Edit showing the same values). Confirmed on an XR12W,
+/// firmware 1.22: `/xinfo`, channel and bus names (`/bus/6/...`, unpadded),
+/// fader, mute, every gate parameter, send level and tap, aux out source.
+pub const READS_CONFIRMED: bool = true;
 /// Set once writing every parameter the ducking Apply changes (gate on, mode,
 /// keysrc, thr, range, attack, hold, release; send level and tap) has been
 /// checked on a real mixer. Apply stays off until then.
